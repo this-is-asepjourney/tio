@@ -14,7 +14,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { InfoTooltip } from "@/components/InfoTooltip";
-import { formatNumber, type RealtimeAnalysisResponse } from "@/lib/api";
+import { type RealtimeAnalysisResponse } from "@/lib/api";
+import { formatCoin, formatCurrency, formatPrice } from "@/lib/format";
 
 interface Props {
   analysis: RealtimeAnalysisResponse | null;
@@ -45,11 +46,24 @@ export function RealtimeAdvisorPanel({ analysis, loadingLlm, onRefreshLlm }: Pro
       `CHECKLIST EKSEKUSI MANUAL AGENT TIO — ${analysis.symbol} (${analysis.exchange.toUpperCase()} ${analysis.timeframe})`,
       `Status: ${action_label} (Skor Kesiapan: ${readiness_score}/100, Regime: ${analysis.regime})`,
       `Strategi Referensi: ${trade_plan.strategy_recommended}`,
-      `Entry Referensi: ${trade_plan.entry_price} (Zona: ${trade_plan.entry_zone_low} - ${trade_plan.entry_zone_high})`,
-      `Stop Loss / Invalidasi: ${trade_plan.invalidation_price} (-${trade_plan.stop_distance_pct}%)`,
-      `Target Profit 1: ${trade_plan.target_price_1} (+${trade_plan.target_1_pct}%) | TP 2: ${trade_plan.target_price_2}`,
+      `Entry Referensi: ${formatPrice(trade_plan.entry_price, analysis.symbol)} (Zona: ${formatPrice(
+        trade_plan.entry_zone_low,
+        analysis.symbol
+      )} - ${formatPrice(trade_plan.entry_zone_high, analysis.symbol)})`,
+      `Stop Loss / Invalidasi: ${formatPrice(trade_plan.invalidation_price, analysis.symbol)} (-${
+        trade_plan.stop_distance_pct
+      }%)`,
+      `Target Profit 1: ${formatPrice(trade_plan.target_price_1, analysis.symbol)} (+${
+        trade_plan.target_1_pct
+      }%) | TP 2: ${formatPrice(trade_plan.target_price_2, analysis.symbol)}`,
       `Risk:Reward: 1 : ${trade_plan.risk_reward_ratio}`,
-      `Saran Ukuran (${trade_plan.risk_per_trade_pct}% risiko): ${trade_plan.suggested_quantity} unit (~${trade_plan.suggested_notional_quote} ${quoteAsset})`,
+      `Saran Ukuran (${trade_plan.risk_per_trade_pct}% risiko): ${formatCoin(
+        trade_plan.suggested_quantity,
+        analysis.symbol
+      )} (~${formatCurrency(trade_plan.suggested_notional_quote, quoteAsset, {
+        compact: true,
+        trimZeros: true,
+      })})`,
       `Catatan: Eksekusi dilakukan manual oleh pengguna di aplikasi ${analysis.exchange.toUpperCase()}.`,
     ].join("\n");
     try {
@@ -140,12 +154,21 @@ export function RealtimeAdvisorPanel({ analysis, loadingLlm, onRefreshLlm }: Pro
               <div className="text-slate-400">
                 Entry Referensi <InfoTooltip termKey="entry_price" />
               </div>
-              <div className="mt-0.5 text-sm font-bold text-sky-300">
-                {formatNumber(trade_plan.entry_price, 4)}
+              <div
+                className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums"
+                title={formatPrice(trade_plan.entry_price, analysis.symbol)}
+              >
+                {formatPrice(trade_plan.entry_price, analysis.symbol, { compact: true })}
               </div>
-              <div className="text-[10px] text-slate-400">
-                Zona: {formatNumber(trade_plan.entry_zone_low, 2)} –{" "}
-                {formatNumber(trade_plan.entry_zone_high, 2)}
+              <div
+                className="text-[10px] text-slate-400 tabular-nums"
+                title={`${formatPrice(trade_plan.entry_zone_low, analysis.symbol)} – ${formatPrice(
+                  trade_plan.entry_zone_high,
+                  analysis.symbol
+                )}`}
+              >
+                Zona: {formatPrice(trade_plan.entry_zone_low, analysis.symbol, { compact: true })} –{" "}
+                {formatPrice(trade_plan.entry_zone_high, analysis.symbol, { compact: true })}
               </div>
             </div>
 
@@ -153,8 +176,11 @@ export function RealtimeAdvisorPanel({ analysis, loadingLlm, onRefreshLlm }: Pro
               <div className="text-rose-300">
                 Stop Loss / Invalidasi <InfoTooltip termKey="invalidation_sl" />
               </div>
-              <div className="mt-0.5 text-sm font-bold text-rose-300">
-                {formatNumber(trade_plan.invalidation_price, 4)}
+              <div
+                className="mt-0.5 text-sm font-bold text-rose-300 tabular-nums"
+                title={formatPrice(trade_plan.invalidation_price, analysis.symbol)}
+              >
+                {formatPrice(trade_plan.invalidation_price, analysis.symbol, { compact: true })}
               </div>
               <div className="text-[10px] text-rose-200/80">
                 Jarak risiko: -{trade_plan.stop_distance_pct}%
@@ -165,11 +191,18 @@ export function RealtimeAdvisorPanel({ analysis, loadingLlm, onRefreshLlm }: Pro
               <div className="text-emerald-300">
                 Target TP 1 / TP 2 <InfoTooltip termKey="target_tp" align="right" />
               </div>
-              <div className="mt-0.5 text-sm font-bold text-emerald-300">
-                {formatNumber(trade_plan.target_price_1, 4)}
+              <div
+                className="mt-0.5 text-sm font-bold text-emerald-300 tabular-nums"
+                title={formatPrice(trade_plan.target_price_1, analysis.symbol)}
+              >
+                {formatPrice(trade_plan.target_price_1, analysis.symbol, { compact: true })}
               </div>
-              <div className="text-[10px] text-emerald-200/80">
-                +{trade_plan.target_1_pct}% • TP2: {formatNumber(trade_plan.target_price_2, 2)}
+              <div
+                className="text-[10px] text-emerald-200/80 tabular-nums"
+                title={formatPrice(trade_plan.target_price_2, analysis.symbol)}
+              >
+                +{trade_plan.target_1_pct}% • TP2:{" "}
+                {formatPrice(trade_plan.target_price_2, analysis.symbol, { compact: true })}
               </div>
             </div>
 
@@ -177,11 +210,18 @@ export function RealtimeAdvisorPanel({ analysis, loadingLlm, onRefreshLlm }: Pro
               <div className="text-slate-400">
                 Saran Ukuran ({trade_plan.risk_per_trade_pct}%) <InfoTooltip termKey="position_sizing" />
               </div>
-              <div className="mt-0.5 text-sm font-semibold text-white">
-                {trade_plan.suggested_quantity} koin
+              <div className="mt-0.5 text-sm font-semibold text-white tabular-nums">
+                {formatCoin(trade_plan.suggested_quantity, analysis.symbol)}
               </div>
-              <div className="text-[10px] text-slate-400">
-                Nilai: {formatNumber(trade_plan.suggested_notional_quote, 2)} {quoteAsset}
+              <div
+                className="text-[10px] text-slate-400 tabular-nums"
+                title={formatCurrency(trade_plan.suggested_notional_quote, quoteAsset)}
+              >
+                Nilai:{" "}
+                {formatCurrency(trade_plan.suggested_notional_quote, quoteAsset, {
+                  compact: true,
+                  trimZeros: true,
+                })}
               </div>
             </div>
 
@@ -201,11 +241,20 @@ export function RealtimeAdvisorPanel({ analysis, loadingLlm, onRefreshLlm }: Pro
               <div className="text-slate-400">
                 Risiko Maks & Biaya <InfoTooltip termKey="fee_tax_id" align="right" />
               </div>
-              <div className="mt-0.5 text-sm font-semibold text-amber-300">
-                {formatNumber(trade_plan.max_loss_quote, 2)} {quoteAsset}
+              <div
+                className="mt-0.5 text-sm font-semibold text-amber-300 tabular-nums"
+                title={formatCurrency(trade_plan.max_loss_quote, quoteAsset)}
+              >
+                {formatCurrency(trade_plan.max_loss_quote, quoteAsset, { compact: true })}
               </div>
-              <div className="text-[10px] text-slate-400">
-                Est. fee+pajak/sisi: {formatNumber(trade_plan.estimated_fee_tax_quote, 2)}
+              <div
+                className="text-[10px] text-slate-400 tabular-nums"
+                title={formatCurrency(trade_plan.estimated_fee_tax_quote, quoteAsset)}
+              >
+                Est. fee+pajak/sisi:{" "}
+                {formatCurrency(trade_plan.estimated_fee_tax_quote, quoteAsset, {
+                  compact: true,
+                })}
               </div>
             </div>
           </div>

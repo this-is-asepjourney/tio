@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, CheckCircle2, PlayCircle, RefreshCw } from "lucide-react";
 import { InfoTooltip } from "@/components/InfoTooltip";
-import { apiFetch, formatNumber, type AnomalyItem, type Signal } from "@/lib/api";
+import { apiFetch, type AnomalyItem, type Signal } from "@/lib/api";
+import { formatCoin, formatPrice } from "@/lib/format";
 
 export default function SignalsPage() {
   const [signals, setSignals] = useState<Signal[]>([]);
@@ -124,22 +125,33 @@ export default function SignalsPage() {
                     <div className="text-slate-400">
                       Entry Referensi <InfoTooltip termKey="entry_price" />
                     </div>
-                    <div className="font-medium text-white">{formatNumber(s.entry_price, 4)}</div>
+                    <div
+                      className="font-medium text-white tabular-nums"
+                      title={formatPrice(s.entry_price, s.symbol)}
+                    >
+                      {formatPrice(s.entry_price, s.symbol, { compact: true })}
+                    </div>
                   </div>
                   <div>
                     <div className="text-slate-400">
                       Invalidasi (Stop) <InfoTooltip termKey="invalidation_sl" />
                     </div>
-                    <div className="font-medium text-rose-300">
-                      {formatNumber(s.invalidation_price, 4)}
+                    <div
+                      className="font-medium text-rose-300 tabular-nums"
+                      title={formatPrice(s.invalidation_price, s.symbol)}
+                    >
+                      {formatPrice(s.invalidation_price, s.symbol, { compact: true })}
                     </div>
                   </div>
                   <div>
                     <div className="text-slate-400">
                       Target (TP) <InfoTooltip termKey="target_tp" />
                     </div>
-                    <div className="font-medium text-emerald-300">
-                      {formatNumber(s.target_price, 4)}
+                    <div
+                      className="font-medium text-emerald-300 tabular-nums"
+                      title={formatPrice(s.target_price, s.symbol)}
+                    >
+                      {formatPrice(s.target_price, s.symbol, { compact: true })}
                     </div>
                   </div>
                   <div>
@@ -169,8 +181,10 @@ export default function SignalsPage() {
                       {s.risk_advice.risk_per_trade_pct ?? 0.75}% modal
                     </span>{" "}
                     • Qty{" "}
-                    <span className="text-white font-medium">
-                      {s.risk_advice.suggested_quantity ?? "-"}
+                    <span className="text-white font-medium tabular-nums">
+                      {s.risk_advice.suggested_quantity !== undefined
+                        ? formatCoin(s.risk_advice.suggested_quantity, s.symbol)
+                        : "-"}
                     </span>{" "}
                     • R:R{" "}
                     <span className="text-white font-medium">

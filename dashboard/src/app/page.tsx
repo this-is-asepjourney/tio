@@ -22,6 +22,7 @@ import {
   type RealtimeAnalysisResponse,
   type Signal,
 } from "@/lib/api";
+import { formatCoin, formatCurrency, formatPrice } from "@/lib/format";
 import {
   interpretADX,
   interpretRSI,
@@ -180,8 +181,14 @@ export default function OverviewPage() {
                 <div className="text-xs text-slate-400">
                   Ekuitas Portofolio <InfoTooltip termKey="unrealized_pnl" />
                 </div>
-                <div className="text-lg font-semibold text-white">
-                  Rp {formatNumber(portfolio.total_equity_idr, 0)}
+                <div
+                  className="text-lg font-semibold text-white tabular-nums"
+                  title={formatCurrency(portfolio.total_equity_idr, "IDR")}
+                >
+                  {formatCurrency(portfolio.total_equity_idr, "IDR", {
+                    compact: true,
+                    trimZeros: true,
+                  })}
                 </div>
               </div>
               <div>
@@ -321,8 +328,11 @@ export default function OverviewPage() {
               <div className="text-[11px] text-slate-400">
                 Close Terakhir <InfoTooltip termKey="entry_price" />
               </div>
-              <div className="mt-1 text-sm font-semibold text-white">
-                {formatNumber(Number(snap.close), 2)}
+              <div
+                className="mt-1 text-sm font-semibold text-white tabular-nums"
+                title={formatPrice(Number(snap.close), activeAsset.symbol)}
+              >
+                {formatPrice(Number(snap.close), activeAsset.symbol, { compact: true })}
               </div>
               <div className="mt-1 text-[10px] text-slate-400">Harga tutup candle 15m terakhir</div>
             </div>
@@ -361,8 +371,11 @@ export default function OverviewPage() {
               <div className="text-[11px] text-slate-400">
                 ATR (14) <InfoTooltip termKey="atr" />
               </div>
-              <div className="mt-1 text-sm font-semibold text-white">
-                {formatNumber(Number(snap.atr_14), 2)}
+              <div
+                className="mt-1 text-sm font-semibold text-white tabular-nums"
+                title={formatPrice(Number(snap.atr_14), activeAsset.symbol)}
+              >
+                {formatPrice(Number(snap.atr_14), activeAsset.symbol, { compact: true })}
               </div>
               <div className="mt-1 text-[10px] text-slate-400">Rata-rata ayunan per 15m</div>
             </div>
@@ -428,22 +441,33 @@ export default function OverviewPage() {
                     <div className="text-slate-400">
                       Entry <InfoTooltip termKey="entry_price" />
                     </div>
-                    <div className="font-medium text-white">{formatNumber(s.entry_price, 4)}</div>
+                    <div
+                      className="font-medium text-white tabular-nums"
+                      title={formatPrice(s.entry_price, s.symbol)}
+                    >
+                      {formatPrice(s.entry_price, s.symbol, { compact: true })}
+                    </div>
                   </div>
                   <div>
                     <div className="text-slate-400">
                       Invalidasi (SL) <InfoTooltip termKey="invalidation_sl" />
                     </div>
-                    <div className="font-medium text-rose-300">
-                      {formatNumber(s.invalidation_price, 4)}
+                    <div
+                      className="font-medium text-rose-300 tabular-nums"
+                      title={formatPrice(s.invalidation_price, s.symbol)}
+                    >
+                      {formatPrice(s.invalidation_price, s.symbol, { compact: true })}
                     </div>
                   </div>
                   <div>
                     <div className="text-slate-400">
                       Target (TP) <InfoTooltip termKey="target_tp" align="right" />
                     </div>
-                    <div className="font-medium text-emerald-300">
-                      {formatNumber(s.target_price, 4)}
+                    <div
+                      className="font-medium text-emerald-300 tabular-nums"
+                      title={formatPrice(s.target_price, s.symbol)}
+                    >
+                      {formatPrice(s.target_price, s.symbol, { compact: true })}
                     </div>
                   </div>
                 </div>
@@ -455,8 +479,10 @@ export default function OverviewPage() {
                 <div className="border-t border-slate-800 pt-2.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
                   <span>
                     Risiko {s.risk_advice.risk_per_trade_pct ?? 0.75}% • Qty{" "}
-                    {s.risk_advice.suggested_quantity ?? "-"} • R:R{" "}
-                    {s.risk_advice.risk_reward_ratio ?? "-"}
+                    {s.risk_advice.suggested_quantity !== undefined
+                      ? formatCoin(s.risk_advice.suggested_quantity, s.symbol)
+                      : "-"}{" "}
+                    • R:R {s.risk_advice.risk_reward_ratio ?? "-"}
                   </span>
                   <Link
                     href={`/demo?signalId=${s.id}`}

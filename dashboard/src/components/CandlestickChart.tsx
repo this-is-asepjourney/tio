@@ -15,12 +15,12 @@ import { Pause, Play, Radio } from "lucide-react";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import {
   TIMEFRAME_OPTIONS,
-  formatNumber,
   type CandlePoint,
   type LiveTicker,
   type MarketStreamTick,
   type Signal,
 } from "@/lib/api";
+import { formatChartPrice, formatPrice, parsePair } from "@/lib/format";
 import type { StreamStatus } from "@/hooks/useMarketStream";
 
 interface TradePlanLines {
@@ -88,6 +88,17 @@ export function CandlestickChart({
     const el = containerRef.current;
     if (!el || candles.length === 0) return;
 
+    const { quote } = parsePair(symbol);
+    const latestClose = candles[candles.length - 1]?.close ?? 0;
+    const minMove =
+      quote === "IDR" && latestClose >= 1000 ? 1 : latestClose >= 10 ? 0.01 : 0.0001;
+    const chartPriceFormatter = (p: number) => formatChartPrice(p, symbol);
+    const customPriceFormat = {
+      type: "custom" as const,
+      minMove,
+      formatter: chartPriceFormatter,
+    };
+
     const chart = createChart(el, {
       layout: {
         background: { type: ColorType.Solid, color: "#0f172a" },
@@ -101,6 +112,7 @@ export function CandlestickChart({
         mode: CrosshairMode.Normal,
       },
       localization: {
+        priceFormatter: chartPriceFormatter,
         timeFormatter: (time: Time) => {
           if (typeof time === "number") {
             return `${formatWibTime(time)} WIB`;
@@ -126,6 +138,7 @@ export function CandlestickChart({
       borderVisible: false,
       wickUpColor: "#10b981",
       wickDownColor: "#ef4444",
+      priceFormat: customPriceFormat,
     });
     candleSeriesRef.current = candleSeries;
 
@@ -160,6 +173,7 @@ export function CandlestickChart({
         color: "#38bdf8",
         lineWidth: 1,
         title: "EMA 20",
+        priceFormat: customPriceFormat,
       });
       ema20Series.setData(
         candles
@@ -171,6 +185,7 @@ export function CandlestickChart({
         color: "#f59e0b",
         lineWidth: 1,
         title: "EMA 50",
+        priceFormat: customPriceFormat,
       });
       ema50Series.setData(
         candles
@@ -184,6 +199,7 @@ export function CandlestickChart({
         color: "#a855f7",
         lineWidth: 2,
         title: "MA 200",
+        priceFormat: customPriceFormat,
       });
       ma200Series.setData(
         candles
@@ -197,6 +213,7 @@ export function CandlestickChart({
         color: "rgba(148,163,184,0.6)",
         lineWidth: 1,
         title: "BB Upper",
+        priceFormat: customPriceFormat,
       });
       bbUpper.setData(
         candles
@@ -207,6 +224,7 @@ export function CandlestickChart({
         color: "rgba(148,163,184,0.6)",
         lineWidth: 1,
         title: "BB Lower",
+        priceFormat: customPriceFormat,
       });
       bbLower.setData(
         candles
@@ -357,6 +375,9 @@ export function CandlestickChart({
   const activeSpread = liveTick?.ticker.spread_bps ?? liveTicker?.spread_bps ?? null;
   const activeUpdated = liveTick?.ticker.updated_at ?? liveTicker?.updated_at ?? null;
 
+  const compactActivePrice = formatPrice(activePrice, symbol, { compact: true });
+  const exactActivePrice = formatPrice(activePrice, symbol);
+
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-2.5">
       {/* Live Market Ticker Bar */}
@@ -366,38 +387,54 @@ export function CandlestickChart({
             <div className="text-[10px] uppercase tracking-wider text-slate-400">
               {symbol} • Harga Terkini
             </div>
-            <div
-              className={`text-lg font-bold transition-colors ${
-                priceFlash === "up"
-                  ? "text-emerald-300"
-                  : priceFlash === "down"
-                  ? "text-rose-300"
-                  : "text-white"
-              }`}
-            >
-              {formatNumber(activePrice, 4)}
+            <div className="flex items-baseline gap-2">
+              <span
+                title={exactActivePrice}
+                className={`text-lg font-bold tabular-nums transition-colors ${
+                  priceFlash === "up"
+                    ? "text-emerald-300"
+                    : priceFlash === "down"
+                    ? "text-rose-300"
+                    : "text-white"
+                }`}
+              >
+                {compactActivePrice}
+              </span>
+              {compactActivePrice !== exactActivePrice && (
+                <span className="text-[11px] font-normal text-slate-400 tabular-nums">
+                  ({exactActivePrice})
+                </span>
+              )}
             </div>
           </div>
           <div className="hidden sm:flex items-center gap-4 text-[11px]">
             {activeBid !== null && activeAsk !== null && (
               <div>
                 <div className="text-slate-400">Bid / Ask</div>
-                <div className="text-slate-200">
-                  {formatNumber(activeBid, 2)} / {formatNumber(activeAsk, 2)}
+                <div
+                  className="text-slate-200 tabular-nums"
+                  title={`${formatPrice(activeBid, symbol)} / ${formatPrice(activeAsk, symbol)}`}
+                >
+                  {formatPrice(activeBid, symbol, { compact: true })} /{" "}
+                  {formatPrice(activeAsk, symbol, { compact: true })}
                 </div>
               </div>
             )}
             {activeSpread !== null && (
               <div>
                 <div className="text-slate-400">Spread</div>
-                <div className="text-slate-200">{activeSpread.toFixed(1)} bps</div>
+                <div className="text-slate-200 tabular-nums">{activeSpread.toFixed(1)} bps</div>
               </div>
             )}
             {activeHigh !== null && activeLow !== null && (
               <div>
                 <div className="text-slate-400">Rentang 24j</div>
-                <div className="text-slate-200">
-                  {formatNumber(activeLow, 2)} – {formatNumber(activeHigh, 2)}
+                <div
+                  className="text-slate-200 tabular-nums"
+                  title={`${formatPrice(activeLow, symbol)} – ${formatPrice(activeHigh, symbol)}`}
+                >
+                  {formatPrice(activeLow, symbol, { compact: true })} –{" "}
+                  {formatPrice(activeHigh, symbol, { compact: true })}
                 </div>
               </div>
             )}

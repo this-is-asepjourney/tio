@@ -5,11 +5,11 @@ import { Play } from "lucide-react";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import {
   apiFetch,
-  formatNumber,
   type Asset,
   type BacktestResponse,
   type StrategyCard,
 } from "@/lib/api";
+import { formatPrice } from "@/lib/format";
 
 export default function StrategiesPage() {
   const [strategies, setStrategies] = useState<StrategyCard[]>([]);
@@ -277,8 +277,18 @@ export default function StrategiesPage() {
                   <tbody className="divide-y divide-slate-800/60">
                     {result.trades.slice(-10).map((t, i) => (
                       <tr key={i}>
-                        <td className="py-2 pr-3">{formatNumber(t.entry_price, 4)}</td>
-                        <td className="py-2 pr-3">{formatNumber(t.exit_price, 4)}</td>
+                        <td
+                          className="py-2 pr-3 tabular-nums"
+                          title={formatPrice(t.entry_price, result.symbol)}
+                        >
+                          {formatPrice(t.entry_price, result.symbol, { compact: true })}
+                        </td>
+                        <td
+                          className="py-2 pr-3 tabular-nums"
+                          title={formatPrice(t.exit_price, result.symbol)}
+                        >
+                          {formatPrice(t.exit_price, result.symbol, { compact: true })}
+                        </td>
                         <td className="py-2 pr-3 text-slate-300">{t.exit_reason}</td>
                         <td
                           className={`py-2 pr-3 font-medium ${

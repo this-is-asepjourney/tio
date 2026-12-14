@@ -16,7 +16,7 @@ from tio.collector.live import LiveMarketService
 from tio.config import AppConfig, load_app_config
 from tio.db.models import Asset, NewsItem
 from tio.journal.service import JournalService
-from tio.research.llm import LLMClient, RealtimeLLMExplanation
+from tio.research.llm import LLMClient, RealtimeLLMExplanation, _fmt_price
 from tio.risk.advisor import RiskAdvisor
 from tio.strategies.engine import get_builtin_strategies
 
@@ -337,7 +337,8 @@ class RealtimeAdvisorService:
             else:
                 dh = snap.get("donchian_high_20")
                 waiting_conditions.append(
-                    f"Menunggu candle close menembus breakout Donchian 20 ({dh}) atau crossover EMA 20/50."
+                    f"Menunggu candle close menembus breakout Donchian 20 ({_fmt_price(dh, symbol)}) "
+                    f"atau crossover EMA 20/50."
                 )
         if vol_z < 0.5:
             waiting_conditions.append(

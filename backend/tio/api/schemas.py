@@ -25,6 +25,7 @@ class CandleWithIndicatorsOut(BaseModel):
     low: float
     close: float
     volume: float
+    is_closed: bool = True
     ema_20: float | None = None
     ema_50: float | None = None
     ma_200: float | None = None
@@ -36,12 +37,30 @@ class CandleWithIndicatorsOut(BaseModel):
     volume_zscore_20: float | None = None
 
 
+class LiveTickerOut(BaseModel):
+    exchange: str
+    symbol: str
+    last_price: float
+    bid: float | None = None
+    ask: float | None = None
+    high_24h: float | None = None
+    low_24h: float | None = None
+    volume_24h: float | None = None
+    change_24h_pct: float | None = None
+    spread_bps: float | None = None
+    updated_at: datetime
+    source: str = "live"
+
+
 class CandlesResponse(BaseModel):
     exchange: str
     symbol: str
     timeframe: str
     regime: str
     regime_reason: str
+    updated_at: datetime
+    available_timeframes: list[str]
+    live_ticker: LiveTickerOut | None = None
     latest_indicators: dict[str, Any]
     candles: list[CandleWithIndicatorsOut]
 

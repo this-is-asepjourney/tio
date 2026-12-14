@@ -44,6 +44,16 @@ class DailyMarketBrief(BaseModel):
     used_llm: bool = False
 
 
+class RealtimeLLMExplanation(BaseModel):
+    ringkasan_eksekutif: str
+    kenapa_keputusan_ini: str
+    skenario_entry: str
+    skenario_batal_risiko: str
+    langkah_eksekusi_manual: list[str] = Field(default_factory=list)
+    used_llm: bool = False
+    model_name: str = ""
+
+
 class LLMClient:
     """OpenAI-compatible client with small/large tiers, Pydantic JSON validation, and daily budget cap."""
 
@@ -287,4 +297,127 @@ class LLMClient:
             risk_reminders=warnings,
             cited_sources=sources,
             used_llm=False,
+        )
+
+    def explain_realtime_analysis(
+        self,
+        db: Session,
+        *,
+        analysis_payload: dict[str, Any],
+    ) -> RealtimeLLMExplanation:
+        client = self._get_client()
+        if client is None or self.remaining_budget_usd(db) <= 0.0:
+            return self._deterministic_realtime_explanation(analysis_payload)
+
+        system_prompt = (
+            "Kamu adalah asisten trading pribadi Agent Tio yang membantu pemula menganalisis "
+            "dan mengeksekusi order secara manual di Indodax/Tokocrypto.\n"
+            "ATURAN KETAT:\n"
+            "1. DILARANG mengarang, mengubah, atau menebak angka harga, indikator, kuantitas, "
+            "Stop Loss, atau Target. Gunakan HANYA angka dari JSON yang diberikan.\n"
+            "2. Keputusan kuantitatif `verdict` (BUY_SETUP / WATCH_WAIT / AVOID) berasal dari "
+            "mesin aturan kode — JANGAN bertentangan dengannya.\n"
+            "3. Jelaskan istilah teknis secara sederhana agar mudah dipahami pemula.\n"
+            "4. Keluarkan JSON valid dengan kunci tepat: ringkasan_eksekutif (str), "
+            "kenapa_keputusan_ini (str), skenario_entry (str), skenario_batal_risiko (str), "
+            "langkah_eksekusi_manual (list[str] berisi 3-4 langkah konkret)."
+        )
+        user_prompt = "Fakta analisis kuantitatif realtime:\n" + json.dumps(
+            analysis_payload, ensure_ascii=False, default=str
+        )
+        try:
+            resp = client.chat.completions.create(
+                model=self.settings.llm_large_model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+                max_tokens=2000,
+            )
+            content = _clean_json_text(resp.choices[0].message.content or "{}")
+            usage = getattr(resp, "usage", None)
+            if usage is not None:
+                self._record_usage(
+                    db,
+                    model=self.settings.llm_large_model,
+                    prompt_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+                    completion_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                    is_large=True,
+                )
+            parsed = RealtimeLLMExplanation.model_validate_json(content)
+            parsed.used_llm = True
+            parsed.model_name = self.settings.llm_large_model
+            return parsed
+        except Exception:
+            return self._deterministic_realtime_explanation(analysis_payload)
+
+    @staticmethod
+    def _deterministic_realtime_explanation(facts: dict[str, Any]) -> RealtimeLLMExplanation:
+        verdict = facts.get("verdict", "WATCH_WAIT")
+        symbol = facts.get("symbol", "")
+        exchange = str(facts.get("exchange", "")).upper()
+        regime = facts.get("regime", "SIDEWAYS")
+        score = facts.get("readiness_score", 0)
+        plan = facts.get("trade_plan", {})
+        waiting = facts.get("waiting_conditions", [])
+
+        entry_px = plan.get("entry_price")
+        sl_px = plan.get("invalidation_price")
+        tp1_px = plan.get("target_price_1")
+        qty = plan.get("suggested_quantity")
+        rr = plan.get("risk_reward_ratio")
+        risk_pct = plan.get("risk_per_trade_pct", 0.75)
+
+        if verdict == "BUY_SETUP":
+            ringkasan = (
+                f"{symbol} ({exchange}) menunjukkan peluang BUY yang terkonfirmasi "
+                f"(Skor Kesiapan {score}/100) pada kondisi pasar {regime}."
+            )
+            kenapa = (
+                f"Indikator kuantitatif memenuhi syarat entry dengan rasio Risk:Reward 1:{rr}. "
+                f"Saran posisi tetap dibatasi {risk_pct}% risiko modal."
+            )
+        elif verdict == "AVOID":
+            ringkasan = (
+                f"Tahan dulu untuk {symbol} ({exchange}) — kondisi risiko atau pasar ({regime}) "
+                f"belum aman untuk entry baru (Skor {score}/100)."
+            )
+            kenapa = (
+                " ".join(plan.get("warnings") or [])
+                or "Regime RISK_OFF, likuiditas tipis, atau batas risiko portofolio sedang aktif."
+            )
+        else:
+            ringkasan = (
+                f"{symbol} ({exchange}) berada pada status PANTAU & TUNGGU (Skor {score}/100, "
+                f"Regime {regime}). Jangan terburu-buru FOMO."
+            )
+            kenapa = (
+                "Belum semua lapisan konfirmasi terpenuhi: "
+                + ("; ".join(waiting[:2]) if waiting else "menunggu candle close yang terkonfirmasi.")
+            )
+
+        skenario_entry = (
+            f"Area entry referensi di {entry_px} (zona {plan.get('entry_zone_low')} – "
+            f"{plan.get('entry_zone_high')}), ukuran {qty} unit ({risk_pct}% risiko modal), "
+            f"target TP1 di {tp1_px}."
+        )
+        skenario_batal = (
+            f"Setup batal (Stop Loss) jika harga turun menembus {sl_px} "
+            f"(jarak -{plan.get('stop_distance_pct')}%). Segera tutup posisi bila level ini jebol."
+        )
+        langkah = [
+            f"Pastikan kondisi {symbol} di {exchange} sudah sesuai checklist (Skor {score}/100).",
+            f"Uji dulu di halaman Demo Trading dengan Entry {entry_px}, SL {sl_px}, dan TP {tp1_px}.",
+            f"Jika eksekusi manual di {exchange}, pakai ukuran {qty} unit dan pasang pengingat SL di {sl_px}.",
+        ]
+        return RealtimeLLMExplanation(
+            ringkasan_eksekutif=ringkasan,
+            kenapa_keputusan_ini=kenapa,
+            skenario_entry=skenario_entry,
+            skenario_batal_risiko=skenario_batal,
+            langkah_eksekusi_manual=langkah,
+            used_llm=False,
+            model_name="deterministic",
         )

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from tio.collector.base import CandleDTO, OrderBookSnapshot, is_candle_closed
+from tio.collector.base import CandleDTO, OrderBookSnapshot, TickerDTO, is_candle_closed
 
 
 def parse_ccxt_ohlcv(
@@ -104,4 +104,40 @@ class TokocryptoPublicClient:
             fetched_at=datetime.now(UTC),
             bids=bids,
             asks=asks,
+        )
+
+    def fetch_ticker(self, *, symbol: str, exchange_symbol: str = "") -> TickerDTO:
+        raw = self._get_exchange().fetch_ticker(exchange_symbol or symbol)
+        last_px = float(raw.get("last") or raw.get("close") or 0.0)
+        bid = float(raw["bid"]) if raw.get("bid") is not None else None
+        ask = float(raw["ask"]) if raw.get("ask") is not None else None
+        high_24h = float(raw["high"]) if raw.get("high") is not None else None
+        low_24h = float(raw["low"]) if raw.get("low") is not None else None
+        vol_24h = float(raw["baseVolume"]) if raw.get("baseVolume") is not None else None
+        chg_pct = float(raw["percentage"]) if raw.get("percentage") is not None else None
+
+        spread_bps: float | None = None
+        if bid and ask and bid > 0 and ask >= bid:
+            mid = (bid + ask) / 2.0
+            spread_bps = round(((ask - bid) / mid) * 10_000.0, 2)
+
+        ts_ms = raw.get("timestamp")
+        updated_at = (
+            datetime.fromtimestamp(float(ts_ms) / 1000.0, tz=UTC)
+            if ts_ms is not None
+            else datetime.now(UTC)
+        )
+        return TickerDTO(
+            exchange="tokocrypto",
+            symbol=symbol,
+            last_price=last_px,
+            bid=bid,
+            ask=ask,
+            high_24h=high_24h,
+            low_24h=low_24h,
+            volume_24h=vol_24h,
+            change_24h_pct=chg_pct,
+            spread_bps=spread_bps,
+            updated_at=updated_at,
+            source="live",
         )

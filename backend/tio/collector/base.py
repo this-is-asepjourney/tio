@@ -28,6 +28,25 @@ class OrderBookSnapshot:
     asks: list[tuple[float, float]]
 
 
+@dataclass(slots=True)
+class TickerDTO:
+    exchange: str
+    symbol: str
+    last_price: float
+    bid: float | None
+    ask: float | None
+    high_24h: float | None
+    low_24h: float | None
+    volume_24h: float | None
+    change_24h_pct: float | None
+    spread_bps: float | None
+    updated_at: datetime
+    source: str = "live"
+
+
+SUPPORTED_TIMEFRAMES: tuple[str, ...] = ("1m", "5m", "15m", "30m", "1h", "4h", "1d")
+
+
 class ExchangeClient(Protocol):
     def fetch_ohlcv(
         self,

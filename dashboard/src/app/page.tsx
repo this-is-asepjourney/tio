@@ -4,8 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
-  Compass,
-  GraduationCap,
   PlayCircle,
   RefreshCw,
   Sparkles,
@@ -13,16 +11,18 @@ import {
 } from "lucide-react";
 import { CandlestickChart } from "@/components/CandlestickChart";
 import { InfoTooltip } from "@/components/InfoTooltip";
+import { RealtimeAdvisorPanel } from "@/components/RealtimeAdvisorPanel";
+import { useMarketStream } from "@/hooks/useMarketStream";
 import {
   apiFetch,
   formatNumber,
   type Asset,
   type CandlesResponse,
   type PortfolioSummary,
+  type RealtimeAnalysisResponse,
   type Signal,
 } from "@/lib/api";
 import {
-  buildDecisionGuide,
   interpretADX,
   interpretRSI,
   interpretRegime,
@@ -33,7 +33,12 @@ import {
 export default function OverviewPage() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [timeframe, setTimeframe] = useState("15m");
+  const [isLiveEnabled, setIsLiveEnabled] = useState(true);
+  const [refreshIntervalSec, setRefreshIntervalSec] = useState(5);
   const [candlesData, setCandlesData] = useState<CandlesResponse | null>(null);
+  const [realtimeAnalysis, setRealtimeAnalysis] = useState<RealtimeAnalysisResponse | null>(null);
+  const [loadingLlm, setLoadingLlm] = useState(false);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [portfolio, setPortfolio] = useState<PortfolioSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,24 +70,59 @@ export default function OverviewPage() {
 
   const activeAsset = assets[selectedIdx];
 
-  useEffect(() => {
+  const loadCandles = useCallback(async () => {
     if (!activeAsset) return;
-    let cancelled = false;
-    apiFetch<CandlesResponse>(
-      `/api/candles?exchange=${encodeURIComponent(activeAsset.exchange)}&symbol=${encodeURIComponent(
-        activeAsset.symbol
-      )}&timeframe=15m&limit=200`
-    )
-      .then((res) => {
-        if (!cancelled) setCandlesData(res);
-      })
-      .catch(() => {
-        if (!cancelled) setCandlesData(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeAsset]);
+    try {
+      const res = await apiFetch<CandlesResponse>(
+        `/api/candles?exchange=${encodeURIComponent(activeAsset.exchange)}&symbol=${encodeURIComponent(
+          activeAsset.symbol
+        )}&timeframe=${encodeURIComponent(timeframe)}&limit=200&live=${isLiveEnabled}`
+      );
+      setCandlesData(res);
+    } catch {
+      setCandlesData(null);
+    }
+  }, [activeAsset, timeframe, isLiveEnabled]);
+
+  const loadAnalysis = useCallback(
+    async (includeLlm: boolean, forceLlm = false) => {
+      if (!activeAsset) return;
+      try {
+        if (forceLlm) setLoadingLlm(true);
+        const res = await apiFetch<RealtimeAnalysisResponse>(
+          `/api/analysis/realtime?exchange=${encodeURIComponent(
+            activeAsset.exchange
+          )}&symbol=${encodeURIComponent(activeAsset.symbol)}&timeframe=${encodeURIComponent(
+            timeframe
+          )}&live=${isLiveEnabled}&include_llm=${includeLlm}&force_llm=${forceLlm}`
+        );
+        setRealtimeAnalysis(res);
+      } catch {
+        setRealtimeAnalysis(null);
+      } finally {
+        if (forceLlm) setLoadingLlm(false);
+      }
+    },
+    [activeAsset, timeframe, isLiveEnabled]
+  );
+
+  useEffect(() => {
+    void loadCandles();
+    void loadAnalysis(true, false);
+  }, [loadCandles, loadAnalysis]);
+
+  const { liveTick, streamStatus } = useMarketStream({
+    exchange: activeAsset?.exchange,
+    symbol: activeAsset?.symbol,
+    timeframe,
+    intervalSec: refreshIntervalSec,
+    enabled: isLiveEnabled && Boolean(activeAsset),
+    onPeriodicRefresh: () => {
+      void loadCandles();
+      void loadAnalysis(false, false);
+      void loadBase();
+    },
+  });
 
   const handleRunCollector = async () => {
     try {
@@ -121,9 +161,6 @@ export default function OverviewPage() {
   const adxMeta = interpretADX(adxVal);
   const vzMeta = interpretVolumeZ(vzVal);
   const wyckoffMeta = interpretWyckoff(String(snap.wyckoff_tag || "NORMAL"));
-  const guide = candlesData
-    ? buildDecisionGuide(candlesData.regime, rsiVal, adxVal, portfolio?.warnings || [])
-    : null;
 
   return (
     <div className="space-y-6">
@@ -211,37 +248,6 @@ export default function OverviewPage() {
         </section>
       )}
 
-      {/* Beginner Decision Summary Card */}
-      {guide && regimeMeta && (
-        <section
-          className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4 ${
-            guide.tone === "emerald"
-              ? "border-emerald-500/35 bg-emerald-500/10"
-              : guide.tone === "amber"
-              ? "border-amber-500/35 bg-amber-500/10"
-              : guide.tone === "rose"
-              ? "border-rose-500/35 bg-rose-500/10"
-              : "border-sky-500/35 bg-sky-500/10"
-          }`}
-        >
-          <div className="space-y-1 max-w-3xl">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-200">
-              <Compass className="h-4 w-4" />
-              Ringkasan Keputusan Cepat (Ramah Pemula)
-            </div>
-            <div className="text-sm font-semibold text-white">{guide.headline}</div>
-            <p className="text-xs text-slate-200/90 leading-relaxed">{guide.action}</p>
-          </div>
-          <Link
-            href="/learn"
-            className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/60 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-900"
-          >
-            <GraduationCap className="h-4 w-4 text-emerald-400" />
-            Pelajari Istilah Keuangan
-          </Link>
-        </section>
-      )}
-
       {/* Asset Selector */}
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
@@ -284,6 +290,31 @@ export default function OverviewPage() {
             candles={candlesData.candles}
             signals={signals}
             symbol={activeAsset.symbol}
+            timeframe={timeframe}
+            onTimeframeChange={setTimeframe}
+            liveTick={liveTick}
+            liveTicker={candlesData.live_ticker}
+            isLiveEnabled={isLiveEnabled}
+            onToggleLive={() => setIsLiveEnabled((v) => !v)}
+            refreshIntervalSec={refreshIntervalSec}
+            onRefreshIntervalChange={setRefreshIntervalSec}
+            streamStatus={streamStatus}
+            tradePlanLines={
+              realtimeAnalysis
+                ? {
+                    entry: realtimeAnalysis.trade_plan.entry_price,
+                    stopLoss: realtimeAnalysis.trade_plan.invalidation_price,
+                    target1: realtimeAnalysis.trade_plan.target_price_1,
+                    support: realtimeAnalysis.trade_plan.support_level,
+                    resistance: realtimeAnalysis.trade_plan.resistance_level,
+                  }
+                : null
+            }
+          />
+          <RealtimeAdvisorPanel
+            analysis={realtimeAnalysis}
+            loadingLlm={loadingLlm}
+            onRefreshLlm={() => void loadAnalysis(true, true)}
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">

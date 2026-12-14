@@ -388,6 +388,18 @@ export const GLOSSARY_TERMS: GlossaryTerm[] = [
     tioUsage:
       "Agent Tio otomatis memberi rekomendasi STOP_OR_REVIEW jika strategi kalah dari benchmark beli-dan-tahan BTC.",
   },
+  {
+    key: "timeframe",
+    title: "Timeframe (Rentang Waktu per Candle)",
+    short: "Durasi pembentukan satu batang candlestick (misalnya 1m, 5m, 15m, 1h, 4h, 1d).",
+    category: "Regime & Tren",
+    explanation:
+      "Setiap satu batang candle mewakili pergerakan harga selama durasi tertentu. Timeframe kecil (1m, 5m) bergerak cepat tapi banyak gerakan palsu (noise); timeframe 15m cocok untuk memantau peluang harian; timeframe besar (1h, 4h, 1d) dipakai melihat arah tren utama.",
+    example:
+      "Di 15m harga terlihat naik cepat, tetapi jika dicek di 4h ternyata masih di bawah tren turun besar.",
+    tioUsage:
+      "Sinyal resmi Agent Tio dihitung di 15m (hanya setelah candle close), namun grafik dapat diganti ke 1m sampai 1d untuk analisa konteks.",
+  },
 ];
 
 export const GLOSSARY_MAP: Record<string, GlossaryTerm> = Object.fromEntries(

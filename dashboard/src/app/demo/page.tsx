@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { CandlestickChart } from "@/components/CandlestickChart";
 import { InfoTooltip } from "@/components/InfoTooltip";
+import { useMarketStream } from "@/hooks/useMarketStream";
 import {
   apiFetch,
   formatNumber,
@@ -28,9 +29,18 @@ import { interpretRegime } from "@/lib/interpretations";
 function DemoTradingInner() {
   const searchParams = useSearchParams();
   const signalIdParam = searchParams.get("signalId");
+  const paramExchange = searchParams.get("exchange");
+  const paramSymbol = searchParams.get("symbol");
+  const paramEntry = searchParams.get("entry");
+  const paramSl = searchParams.get("sl");
+  const paramTp = searchParams.get("tp");
+  const paramQty = searchParams.get("qty");
 
   const [assets, setAssets] = useState<Asset[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [timeframe, setTimeframe] = useState("15m");
+  const [isLiveEnabled, setIsLiveEnabled] = useState(true);
+  const [refreshIntervalSec, setRefreshIntervalSec] = useState(5);
   const [candlesData, setCandlesData] = useState<CandlesResponse | null>(null);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [summary, setSummary] = useState<DemoSummary | null>(null);
@@ -73,23 +83,38 @@ function DemoTradingInner() {
 
   const activeAsset = assets[selectedIdx];
 
-  const loadChart = useCallback(async (asset: Asset | undefined) => {
-    if (!asset) return;
-    try {
-      const res = await apiFetch<CandlesResponse>(
-        `/api/candles?exchange=${encodeURIComponent(asset.exchange)}&symbol=${encodeURIComponent(
-          asset.symbol
-        )}&timeframe=15m&limit=180`
-      );
-      setCandlesData(res);
-    } catch {
-      setCandlesData(null);
-    }
-  }, []);
+  const loadChart = useCallback(
+    async (asset: Asset | undefined) => {
+      if (!asset) return;
+      try {
+        const res = await apiFetch<CandlesResponse>(
+          `/api/candles?exchange=${encodeURIComponent(asset.exchange)}&symbol=${encodeURIComponent(
+            asset.symbol
+          )}&timeframe=${encodeURIComponent(timeframe)}&limit=180&live=${isLiveEnabled}`
+        );
+        setCandlesData(res);
+      } catch {
+        setCandlesData(null);
+      }
+    },
+    [timeframe, isLiveEnabled]
+  );
 
   useEffect(() => {
     void loadChart(activeAsset);
   }, [activeAsset, loadChart]);
+
+  const { liveTick, streamStatus } = useMarketStream({
+    exchange: activeAsset?.exchange,
+    symbol: activeAsset?.symbol,
+    timeframe,
+    intervalSec: refreshIntervalSec,
+    enabled: isLiveEnabled && Boolean(activeAsset),
+    onPeriodicRefresh: () => {
+      void loadChart(activeAsset);
+      void loadAll();
+    },
+  });
 
   // Helper to pre-fill ticket from market price or signal
   const applyPresetFromPrice = useCallback(
@@ -115,7 +140,7 @@ function DemoTradingInner() {
   useEffect(() => {
     if (!candlesData || candlesData.candles.length === 0) return;
     const latestClose = candlesData.candles[candlesData.candles.length - 1].close;
-    if (!entryPrice && !signalIdParam) {
+    if (!entryPrice && !signalIdParam && !paramEntry) {
       applyPresetFromPrice(
         latestClose,
         undefined,
@@ -124,7 +149,23 @@ function DemoTradingInner() {
         summary?.total_equity_idr ?? 100_000_000
       );
     }
-  }, [candlesData, entryPrice, signalIdParam, applyPresetFromPrice, riskPct, summary]);
+  }, [candlesData, entryPrice, signalIdParam, paramEntry, applyPresetFromPrice, riskPct, summary]);
+
+  // If navigated via /demo?exchange=...&symbol=...&entry=...&sl=...&tp=...&qty=...
+  useEffect(() => {
+    if (!paramEntry || assets.length === 0) return;
+    if (paramExchange && paramSymbol) {
+      const idx = assets.findIndex(
+        (a) => a.exchange === paramExchange && a.symbol === paramSymbol
+      );
+      if (idx >= 0) setSelectedIdx(idx);
+    }
+    setEntryPrice(paramEntry);
+    if (paramSl) setStopLoss(paramSl);
+    if (paramTp) setTakeProfit(paramTp);
+    if (paramQty) setQuantity(paramQty);
+    setNotes("Latihan dari Rekomendasi Realtime Overview");
+  }, [paramExchange, paramSymbol, paramEntry, paramSl, paramTp, paramQty, assets]);
 
   // If navigated via /demo?signalId=...
   useEffect(() => {
@@ -503,6 +544,15 @@ function DemoTradingInner() {
               candles={candlesData.candles}
               signals={signals}
               symbol={activeAsset.symbol}
+              timeframe={timeframe}
+              onTimeframeChange={setTimeframe}
+              liveTick={liveTick}
+              liveTicker={candlesData.live_ticker}
+              isLiveEnabled={isLiveEnabled}
+              onToggleLive={() => setIsLiveEnabled((v) => !v)}
+              refreshIntervalSec={refreshIntervalSec}
+              onRefreshIntervalChange={setRefreshIntervalSec}
+              streamStatus={streamStatus}
             />
           ) : (
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-10 text-center space-y-3">

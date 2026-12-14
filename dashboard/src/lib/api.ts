@@ -12,6 +12,52 @@ export interface Asset {
   is_active: boolean;
 }
 
+export const TIMEFRAME_OPTIONS = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
+export type TimeframeOption = (typeof TIMEFRAME_OPTIONS)[number];
+
+export interface LiveTicker {
+  exchange: string;
+  symbol: string;
+  last_price: number;
+  bid: number | null;
+  ask: number | null;
+  high_24h: number | null;
+  low_24h: number | null;
+  volume_24h: number | null;
+  change_24h_pct: number | null;
+  spread_bps: number | null;
+  updated_at: string;
+  source: string;
+}
+
+export interface MarketStreamTick {
+  exchange: string;
+  symbol: string;
+  timeframe: string;
+  server_time: string;
+  source: string;
+  ticker: {
+    last_price: number;
+    bid: number | null;
+    ask: number | null;
+    high_24h: number | null;
+    low_24h: number | null;
+    volume_24h: number | null;
+    change_24h_pct: number | null;
+    spread_bps: number | null;
+    updated_at: string;
+  };
+  candle: {
+    time: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    is_closed: boolean;
+  };
+}
+
 export interface CandlePoint {
   time: number;
   open_time: string;
@@ -20,6 +66,7 @@ export interface CandlePoint {
   low: number;
   close: number;
   volume: number;
+  is_closed?: boolean;
   ema_20: number | null;
   ema_50: number | null;
   ma_200: number | null;
@@ -37,6 +84,9 @@ export interface CandlesResponse {
   timeframe: string;
   regime: string;
   regime_reason: string;
+  updated_at?: string;
+  available_timeframes?: string[];
+  live_ticker?: LiveTicker | null;
   latest_indicators: Record<string, number | string | null>;
   candles: CandlePoint[];
 }
@@ -318,6 +368,69 @@ export interface SystemLogItem {
   module: string;
   event_type: string;
   message: string;
+}
+
+export interface RealtimeAnalysisLayer {
+  layer: string;
+  title: string;
+  status: "PASS" | "WATCH" | "FAIL";
+  score: number;
+  max_score: number;
+  summary: string;
+  metrics: Record<string, unknown>;
+}
+
+export interface RealtimeTradePlan {
+  action_label: string;
+  strategy_recommended: string;
+  is_closed_candle_confirmed: boolean;
+  current_price: number;
+  closed_candle_price: number;
+  entry_price: number;
+  entry_zone_low: number;
+  entry_zone_high: number;
+  invalidation_price: number;
+  target_price_1: number;
+  target_price_2: number;
+  support_level: number;
+  resistance_level: number;
+  risk_reward_ratio: number;
+  stop_distance_pct: number;
+  target_1_pct: number;
+  risk_per_trade_pct: number;
+  suggested_quantity: number;
+  suggested_notional_quote: number;
+  suggested_allocation_pct: number;
+  estimated_fee_tax_quote: number;
+  max_loss_quote: number;
+  warnings: string[];
+}
+
+export interface RealtimeLLMExplanation {
+  ringkasan_eksekutif: string;
+  kenapa_keputusan_ini: string;
+  skenario_entry: string;
+  skenario_batal_risiko: string;
+  langkah_eksekusi_manual: string[];
+  used_llm: boolean;
+  model_name: string;
+}
+
+export interface RealtimeAnalysisResponse {
+  exchange: string;
+  symbol: string;
+  timeframe: string;
+  generated_at: string;
+  verdict: "BUY_SETUP" | "WATCH_WAIT" | "AVOID";
+  action_label: string;
+  readiness_score: number;
+  regime: string;
+  regime_reason: string;
+  latest_indicators: Record<string, number | string | null>;
+  layers: RealtimeAnalysisLayer[];
+  waiting_conditions: string[];
+  trade_plan: RealtimeTradePlan;
+  llm_explanation: RealtimeLLMExplanation;
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {

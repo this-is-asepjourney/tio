@@ -8,6 +8,7 @@ import httpx
 from tio.collector.base import (
     CandleDTO,
     OrderBookSnapshot,
+    TickerDTO,
     is_candle_closed,
     timeframe_to_indodax_tf,
     timeframe_to_seconds,
@@ -71,6 +72,51 @@ def parse_indodax_depth_payload(
         fetched_at=fetched_at or datetime.now(UTC),
         bids=bids,
         asks=asks,
+    )
+
+
+def parse_indodax_ticker_payload(
+    payload: dict[str, Any],
+    *,
+    symbol: str,
+    fetched_at: datetime | None = None,
+) -> TickerDTO:
+    ticker = payload.get("ticker", payload)
+    last_px = float(ticker.get("last") or 0.0)
+    bid = float(ticker["buy"]) if ticker.get("buy") is not None else None
+    ask = float(ticker["sell"]) if ticker.get("sell") is not None else None
+    high_24h = float(ticker["high"]) if ticker.get("high") is not None else None
+    low_24h = float(ticker["low"]) if ticker.get("low") is not None else None
+
+    base = symbol.split("/")[0].lower() if "/" in symbol else ""
+    vol_raw = ticker.get(f"vol_{base}") or ticker.get("vol_idr")
+    vol_24h = float(vol_raw) if vol_raw is not None else None
+
+    spread_bps: float | None = None
+    if bid and ask and bid > 0 and ask >= bid:
+        mid = (bid + ask) / 2.0
+        spread_bps = round(((ask - bid) / mid) * 10_000.0, 2)
+
+    ts_raw = ticker.get("server_time")
+    updated_at = (
+        datetime.fromtimestamp(int(ts_raw), tz=UTC)
+        if ts_raw is not None
+        else (fetched_at or datetime.now(UTC))
+    )
+
+    return TickerDTO(
+        exchange="indodax",
+        symbol=symbol,
+        last_price=last_px,
+        bid=bid,
+        ask=ask,
+        high_24h=high_24h,
+        low_24h=low_24h,
+        volume_24h=vol_24h,
+        change_24h_pct=None,
+        spread_bps=spread_bps,
+        updated_at=updated_at,
+        source="live",
     )
 
 
@@ -142,3 +188,15 @@ class IndodaxPublicClient:
         snapshot.bids = snapshot.bids[:limit]
         snapshot.asks = snapshot.asks[:limit]
         return snapshot
+
+    def fetch_ticker(self, *, symbol: str, exchange_symbol: str = "") -> TickerDTO:
+        pair_underscore = symbol.lower().replace("/", "_")
+        url = f"{self.BASE_URL}/api/ticker/{pair_underscore}"
+        if self._client is not None:
+            resp = self._client.get(url, timeout=self._timeout)
+        else:
+            with httpx.Client(timeout=self._timeout) as client:
+                resp = client.get(url, timeout=self._timeout)
+        resp.raise_for_status()
+        data = resp.json()
+        return parse_indodax_ticker_payload(data, symbol=symbol)

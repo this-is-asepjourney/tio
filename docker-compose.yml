@@ -1,0 +1,84 @@
+services:
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: tio-timescaledb
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Jakarta}
+      POSTGRES_USER: ${TIO_POSTGRES_USER:-fadb}
+      POSTGRES_PASSWORD: ${TIO_POSTGRES_PASSWORD:-wokeh123}
+      POSTGRES_DB: ${TIO_POSTGRES_DB:-tio_crypto}
+    volumes:
+      - tio_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TIO_POSTGRES_USER:-fadb} -d ${TIO_POSTGRES_DB:-tio_crypto}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tio-backend
+    restart: unless-stopped
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Asia/Jakarta}
+      TIO_TZ: ${TZ:-Asia/Jakarta}
+      TIO_DATABASE_URL: ${TIO_DOCKER_DATABASE_URL:-postgresql+psycopg://${TIO_POSTGRES_USER:-fadb}:${TIO_POSTGRES_PASSWORD:-wokeh123}@timescaledb:5432/${TIO_POSTGRES_DB:-tio_crypto}}
+      TIO_CONFIG_PATH: /app/config/settings.yaml
+      TIO_ENABLE_SCHEDULER: "false"
+    ports:
+      - "${TIO_BIND_IP:-127.0.0.1}:${TIO_API_PORT:-8010}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    command: >
+      sh -c "alembic upgrade head && uvicorn tio.api.main:app --host 0.0.0.0 --port 8000"
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tio-worker
+    restart: unless-stopped
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Asia/Jakarta}
+      TIO_TZ: ${TZ:-Asia/Jakarta}
+      TIO_DATABASE_URL: ${TIO_DOCKER_DATABASE_URL:-postgresql+psycopg://${TIO_POSTGRES_USER:-fadb}:${TIO_POSTGRES_PASSWORD:-wokeh123}@timescaledb:5432/${TIO_POSTGRES_DB:-tio_crypto}}
+      TIO_CONFIG_PATH: /app/config/settings.yaml
+      TIO_ENABLE_SCHEDULER: "true"
+    command: ["tio", "worker"]
+
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://100.78.113.53:8010}
+    container_name: tio-dashboard
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      TZ: ${TZ:-Asia/Jakarta}
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://100.78.113.53:8010}
+    ports:
+      - "${TIO_BIND_IP:-127.0.0.1}:${TIO_WEB_PORT:-3010}:3000"
+
+volumes:
+  tio_pgdata:

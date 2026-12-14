@@ -1,0 +1,284 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://127.0.0.1:8010";
+
+export interface Asset {
+  id: number;
+  exchange: string;
+  symbol: string;
+  base_asset: string;
+  quote_asset: string;
+  exchange_symbol: string;
+  sector: string;
+  is_active: boolean;
+}
+
+export interface CandlePoint {
+  time: number;
+  open_time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  ema_20: number | null;
+  ema_50: number | null;
+  ma_200: number | null;
+  bb_upper: number | null;
+  bb_mid: number | null;
+  bb_lower: number | null;
+  rsi_14: number | null;
+  adx_14: number | null;
+  volume_zscore_20: number | null;
+}
+
+export interface CandlesResponse {
+  exchange: string;
+  symbol: string;
+  timeframe: string;
+  regime: string;
+  regime_reason: string;
+  latest_indicators: Record<string, number | string | null>;
+  candles: CandlePoint[];
+}
+
+export interface SignalOutcome {
+  id: number;
+  evaluated_at: string;
+  horizon_bars: number;
+  max_favorable_excursion_pct: number;
+  max_adverse_excursion_pct: number;
+  close_return_pct: number;
+  hit_invalidation: boolean;
+  hit_target: boolean;
+  hypothetical_r_multiple: number;
+  manual_execution_price: number | null;
+  slippage_vs_signal_bps: number | null;
+  notes: string;
+}
+
+export interface Signal {
+  id: number;
+  asset_id: number;
+  exchange: string;
+  symbol: string;
+  timeframe: string;
+  candle_time: string;
+  strategy_slug: string;
+  direction: string;
+  status: string;
+  regime: string;
+  entry_price: number;
+  invalidation_price: number;
+  target_price: number;
+  atr: number;
+  volume_zscore: number;
+  spread_bps: number | null;
+  confidence: number;
+  reasons: string[];
+  risk_advice: {
+    risk_per_trade_pct?: number;
+    risk_amount_quote?: number;
+    suggested_quantity?: number;
+    suggested_notional_quote?: number;
+    suggested_allocation_pct?: number;
+    risk_reward_ratio?: number;
+    stop_distance_pct?: number;
+    is_blocked_by_warning?: boolean;
+    warnings?: string[];
+  };
+  indicators_snapshot: Record<string, number | string | null>;
+  created_at: string;
+  outcome: SignalOutcome | null;
+}
+
+export interface StrategyCard {
+  id: number;
+  slug: string;
+  name: string;
+  version: string;
+  hypothesis: string;
+  allowed_regimes: string[];
+  entry_rules: string[];
+  exit_rules: string[];
+  invalidation_rules: string[];
+  parameters: Record<string, number | string>;
+  validation_summary: {
+    avg_oos_expectancy_r?: number;
+    avg_oos_return_pct?: number;
+    avg_oos_btc_return_pct?: number;
+    oos_beats_btc_folds?: number;
+    total_folds?: number;
+    recommendation?: string;
+    folds?: Array<{
+      fold: number;
+      bars: number;
+      total_trades: number;
+      win_rate_pct: number;
+      expectancy_r: number;
+      total_return_pct: number;
+      btc_buy_and_hold_return_pct: number;
+      max_drawdown_pct: number;
+    }>;
+  } | null;
+  is_active: boolean;
+}
+
+export interface BacktestResponse {
+  strategy_slug: string;
+  exchange: string;
+  symbol: string;
+  timeframe: string;
+  fee_pct_per_side: number;
+  tax_pct_per_side: number;
+  slippage_bps_per_side: number;
+  metrics: {
+    total_trades: number;
+    win_rate_pct: number;
+    expectancy_r: number;
+    expectancy_pct: number;
+    profit_factor: number;
+    max_drawdown_pct: number;
+    sharpe_ratio: number;
+    sortino_ratio: number;
+    total_return_pct: number;
+    btc_buy_and_hold_return_pct: number;
+    excess_return_vs_btc_pct: number;
+    underperforms_btc_benchmark: boolean;
+    recommendation: string;
+  };
+  equity_curve: Array<{ time: string; equity: number }>;
+  trades: Array<{
+    entry_time: string;
+    exit_time: string;
+    entry_price: number;
+    exit_price: number;
+    net_pnl: number;
+    return_pct: number;
+    r_multiple: number;
+    exit_reason: string;
+  }>;
+  walk_forward: StrategyCard["validation_summary"];
+}
+
+export interface JournalTrade {
+  id: number;
+  signal_id: number | null;
+  exchange: string;
+  symbol: string;
+  side: string;
+  status: string;
+  entry_time: string;
+  entry_price: number;
+  quantity: number;
+  fee_amount: number;
+  tax_amount: number;
+  exit_time: string | null;
+  exit_price: number | null;
+  invalidation_price: number | null;
+  planned_risk_amount: number | null;
+  realized_pnl: number | null;
+  realized_pnl_pct: number | null;
+  r_multiple: number | null;
+  signal_vs_exec_slippage_bps: number | null;
+  emotions_tag: string;
+  notes: string;
+}
+
+export interface PortfolioSummary {
+  snapshot_time: string;
+  total_equity_idr: number;
+  cash_idr: number;
+  open_positions_count: number;
+  open_exposure_pct: number;
+  daily_pnl_idr: number;
+  daily_pnl_pct: number;
+  peak_equity_idr: number;
+  drawdown_pct: number;
+  holdings: Record<string, number>;
+  warnings: string[];
+}
+
+export interface NewsItem {
+  id: number;
+  source: string;
+  title: string;
+  url: string;
+  published_at: string;
+  sector: string | null;
+  sentiment: string | null;
+  impact_score: number | null;
+  llm_summary: string | null;
+}
+
+export interface DailyBrief {
+  created_at?: string;
+  headline: string;
+  market_regime_summary: string;
+  top_movers_summary: string;
+  signal_highlights: string[];
+  narrative_summary: string;
+  risk_reminders: string[];
+  cited_sources: string[];
+  used_llm: boolean;
+}
+
+export interface HealthResponse {
+  status: string;
+  timeframe: string;
+  assets_count: number;
+  llm_remaining_budget_usd: number;
+  freshness: Array<{
+    exchange: string;
+    symbol: string;
+    timeframe: string;
+    is_healthy: boolean;
+    is_stale: boolean;
+    staleness_minutes: number | null;
+    closed_bars_count: number;
+    missing_bars: number;
+    latest_closed_candle_time: string | null;
+    reasons: string[];
+  }>;
+}
+
+export interface AnomalyItem {
+  id: number;
+  created_at: string;
+  message: string;
+  exchange?: string;
+  symbol?: string;
+  anomaly_type?: string;
+  severity?: string;
+  volume_zscore?: number;
+  price_change_pct?: number;
+}
+
+export interface SystemLogItem {
+  id: number;
+  created_at: string;
+  level: string;
+  module: string;
+  event_type: string;
+  message: string;
+}
+
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export function formatNumber(val: number | null | undefined, digits = 2): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return "-";
+  return new Intl.NumberFormat("id-ID", { maximumFractionDigits: digits }).format(val);
+}

@@ -1,0 +1,87 @@
+timeframe: "15m"
+poll_interval_seconds: 60
+backfill_bars: 400
+max_staleness_minutes: 35
+max_missing_bars_in_lookback: 2
+
+watchlist:
+  - exchange: "indodax"
+    symbol: "BTC/IDR"
+    exchange_symbol: "btcidr"
+    base_asset: "BTC"
+    quote_asset: "IDR"
+    sector: "Layer-1"
+  - exchange: "indodax"
+    symbol: "ETH/IDR"
+    exchange_symbol: "ethidr"
+    base_asset: "ETH"
+    quote_asset: "IDR"
+    sector: "Layer-1"
+  - exchange: "indodax"
+    symbol: "SOL/IDR"
+    exchange_symbol: "solidr"
+    base_asset: "SOL"
+    quote_asset: "IDR"
+    sector: "Layer-1"
+  - exchange: "indodax"
+    symbol: "USDT/IDR"
+    exchange_symbol: "usdtidr"
+    base_asset: "USDT"
+    quote_asset: "IDR"
+    sector: "Stablecoin"
+  - exchange: "tokocrypto"
+    symbol: "BTC/USDT"
+    exchange_symbol: "BTC/USDT"
+    base_asset: "BTC"
+    quote_asset: "USDT"
+    sector: "Layer-1"
+  - exchange: "tokocrypto"
+    symbol: "ETH/USDT"
+    exchange_symbol: "ETH/USDT"
+    base_asset: "ETH"
+    quote_asset: "USDT"
+    sector: "Layer-1"
+  - exchange: "tokocrypto"
+    symbol: "SOL/USDT"
+    exchange_symbol: "SOL/USDT"
+    base_asset: "SOL"
+    quote_asset: "USDT"
+    sector: "Layer-1"
+
+liquidity:
+  max_spread_bps: 40.0
+  min_depth_idr: 50000000.0
+  min_depth_usdt: 3000.0
+  max_estimated_slippage_bps: 30.0
+  reference_order_idr: 10000000.0
+  reference_order_usdt: 650.0
+
+risk:
+  default_equity_idr: 100000000.0
+  usdt_idr_fallback_rate: 16200.0
+  risk_per_trade_pct: 0.75
+  min_risk_per_trade_pct: 0.5
+  max_risk_per_trade_pct: 1.0
+  max_asset_allocation_pct: 10.0
+  core_assets:
+    - "BTC"
+    - "ETH"
+  max_open_positions: 5
+  daily_loss_warning_pct: 2.0
+  max_drawdown_warning_pct: 10.0
+  atr_stop_multiplier: 2.0
+  atr_target_multiplier: 3.0
+
+costs:
+  indodax_fee_pct: 0.30
+  tokocrypto_fee_pct: 0.10
+  indonesia_tax_pct: 0.21
+  default_slippage_bps: 15.0
+
+rss_feeds:
+  - name: "CoinDesk"
+    url: "https://www.coindesk.com/arc/outboundfeeds/rss/"
+  - name: "Cointelegraph"
+    url: "https://cointelegraph.com/rss"
+  - name: "Decrypt"
+    url: "https://decrypt.co/feed"

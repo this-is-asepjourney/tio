@@ -1,0 +1,95 @@
+# Agent Tio — Crypto Decision-Support Agent
+
+Implementasi sistem agent pendukung keputusan trading crypto pribadi untuk **Indodax** dan **Tokocrypto** (timeframe `15m`, data publik tanpa API key, eksekusi manual).
+
+## Prinsip Utama
+1. **Indikator dihitung kode, LLM hanya merangkum.** Tidak ada angka yang dikarang LLM.
+2. **Sinyal hanya dari candle yang sudah close.**
+3. **Tanpa API key exchange** (hanya endpoint publik Indodax `/tradingview/history_v2`, `/api/depth/...` dan Tokocrypto via CCXT publik).
+4. **Setiap sinyal tercatat** lengkap dengan alasan, level invalidasi, saran risiko, dan evaluasi hasil sesudahnya (`signal_outcomes`).
+5. **Data basi atau putus = tidak ada sinyal.**
+
+---
+
+## Struktur Proyek
+- `config/settings.yaml` — Watchlist Indodax & Tokocrypto, filter likuiditas, panduan risiko, biaya fee/pajak, dan RSS feeds.
+- `backend/` — Python 3.11+ (`uv`), FastAPI, SQLAlchemy 2.0, Alembic, PostgreSQL + TimescaleDB (atau SQLite lokal), Collector, Analysis, Strategy Cards, Risk Advisor, Backtester + Walk-Forward, Research LLM (Gemini AI via OpenAI-compatible endpoint), Telegram Notifier, Journal, dan Scheduler (`Asia/Jakarta`).
+- `dashboard/` — Next.js App Router + Tailwind CSS + TradingView Lightweight Charts v4.
+- `docker-compose.yml` — Setup 24 jam untuk homelab mini PC (`tio-timescaledb`, `tio-backend`, `tio-worker`, `tio-dashboard`).
+
+---
+
+## Alokasi Port Homelab Mini PC (Bebas Bentrok)
+Konfigurasi default Agent Tio disesuaikan agar tidak bentrok dengan layanan homelab yang sudah berjalan (`PAP :8000`, `PSM :8001/:3005`, `Uptime Kuma :3001`, `MinIO :9000/:9002`, `PostgreSQL :5432`, `MySQL :3306`, `MQTT :1883`):
+
+| Layanan Agent Tio | Port | Bind IP (Homelab) | Keterangan |
+| --- | --- | --- | --- |
+| `tio-backend` (FastAPI) | `8010` | `100.78.113.53` (Tailscale) | API & Swagger `http://100.78.113.53:8010/docs` |
+| `tio-dashboard` (Next.js) | `3010` | `100.78.113.53` (Tailscale) | UI Dashboard `http://100.78.113.53:3010` |
+| `tio-timescaledb` (PG16) | internal `5432` | Docker internal network | Tidak diekspos ke host agar tidak bentrok PG host |
+| Uptime Kuma Monitor | - | - | Target HTTP check: `http://100.78.113.53:8010/api/health` |
+
+---
+
+## Quickstart Lokal (Tanpa Docker / Cepat dengan SQLite)
+
+### 1. Backend (port `8010`)
+```powershell
+cd d:\repository\Tio\backend
+uv sync --all-extras
+uv run tio demo-seed
+uv run tio serve
+```
+API berjalan di `http://127.0.0.1:8010` (dokumentasi interaktif di `http://127.0.0.1:8010/docs`).
+
+Untuk backfill data publik asli dari Indodax & Tokocrypto:
+```powershell
+uv run tio backfill --bars 300
+uv run tio collect
+```
+
+### 2. Dashboard Next.js
+```powershell
+cd d:\repository\Tio\dashboard
+npm install
+$env:NEXT_PUBLIC_API_BASE_URL="http://127.0.0.1:8010"
+npm run dev
+```
+Buka `http://127.0.0.1:3000`.
+
+---
+
+## Konfigurasi Gemini AI & `.env`
+Agent Tio memakai **Google Gemini AI** lewat endpoint OpenAI-compatible:
+- `TIO_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`
+- `TIO_LLM_SMALL_MODEL=gemini-3.5-flash-lite` (klasifikasi berita RSS)
+- `TIO_LLM_LARGE_MODEL=gemini-3.5-flash` (Daily Market Brief jam 07:00 WIB)
+- `TIO_LLM_DAILY_BUDGET_USD=1.0` (batas biaya harian; fallback deterministik jika kosong/habis)
+- **Telegram Bot:** Isi `TIO_TELEGRAM_BOT_TOKEN` dan `TIO_TELEGRAM_CHAT_ID` (jika kosong, pesan dicatat ke `system_logs` sebagai dry-run).
+
+---
+
+## Deployment Homelab Mini PC (Docker Compose + Tailscale)
+1. Pastikan file `.env` di root repo sudah terisi (default sudah diarahkan ke `TIO_BIND_IP=100.78.113.53`, `TIO_API_PORT=8010`, `TIO_WEB_PORT=3010`, `TZ=Asia/Jakarta`, serta `COMPOSE_PARALLEL_LIMIT=1`).
+2. Jalankan stack:
+```powershell
+docker compose up -d --build
+```
+3. Akses lewat **Tailscale VPN** (`100.78.113.53`):
+   - Dashboard: `http://100.78.113.53:3010`
+   - API Health (untuk Uptime Kuma): `http://100.78.113.53:8010/api/health`
+   - Jika ingin akses dari LAN lokal juga, ubah `TIO_BIND_IP=192.168.25.105` atau `0.0.0.0` (tetap lindungi dengan firewall LAN/VPN).
+
+---
+
+## Pengujian
+```powershell
+cd d:\repository\Tio\backend
+uv run ruff check tio tests
+uv run pytest -v
+```
+
+```powershell
+cd d:\repository\Tio\dashboard
+npm run build
+```

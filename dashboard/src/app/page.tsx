@@ -1,8 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, RefreshCw, TrendingUp } from "lucide-react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Compass,
+  GraduationCap,
+  PlayCircle,
+  RefreshCw,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
 import { CandlestickChart } from "@/components/CandlestickChart";
+import { InfoTooltip } from "@/components/InfoTooltip";
 import {
   apiFetch,
   formatNumber,
@@ -11,6 +21,14 @@ import {
   type PortfolioSummary,
   type Signal,
 } from "@/lib/api";
+import {
+  buildDecisionGuide,
+  interpretADX,
+  interpretRSI,
+  interpretRegime,
+  interpretVolumeZ,
+  interpretWyckoff,
+} from "@/lib/interpretations";
 
 export default function OverviewPage() {
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -58,9 +76,8 @@ export default function OverviewPage() {
       .then((res) => {
         if (!cancelled) setCandlesData(res);
       })
-      .catch((e) => {
+      .catch(() => {
         if (!cancelled) setCandlesData(null);
-        console.warn(e);
       });
     return () => {
       cancelled = true;
@@ -79,14 +96,41 @@ export default function OverviewPage() {
     }
   };
 
+  const handleQuickDemoSeed = async () => {
+    try {
+      setCollecting(true);
+      await apiFetch("/api/demo/seed", { method: "POST", body: JSON.stringify({}) });
+      await loadBase();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat data demo.");
+    } finally {
+      setCollecting(false);
+    }
+  };
+
   const snap = candlesData?.latest_indicators || {};
+  const rsiVal = snap.rsi_14 !== undefined && snap.rsi_14 !== null ? Number(snap.rsi_14) : null;
+  const adxVal = snap.adx_14 !== undefined && snap.adx_14 !== null ? Number(snap.adx_14) : null;
+  const vzVal =
+    snap.volume_zscore_20 !== undefined && snap.volume_zscore_20 !== null
+      ? Number(snap.volume_zscore_20)
+      : null;
+
+  const regimeMeta = candlesData ? interpretRegime(candlesData.regime) : null;
+  const rsiMeta = interpretRSI(rsiVal);
+  const adxMeta = interpretADX(adxVal);
+  const vzMeta = interpretVolumeZ(vzVal);
+  const wyckoffMeta = interpretWyckoff(String(snap.wyckoff_tag || "NORMAL"));
+  const guide = candlesData
+    ? buildDecisionGuide(candlesData.regime, rsiVal, adxVal, portfolio?.warnings || [])
+    : null;
 
   return (
     <div className="space-y-6">
       {error && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
-          {error} — Pastikan backend FastAPI berjalan di port 8000 dan jalankan `tio demo-seed` atau
-          `tio backfill`.
+          {error} — Pastikan backend FastAPI berjalan di port 8010 dan klik{" "}
+          <strong>Muat Data Demo</strong> atau jalankan `tio demo-seed`.
         </div>
       )}
 
@@ -96,13 +140,17 @@ export default function OverviewPage() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
               <div>
-                <div className="text-xs text-slate-400">Ekuitas Portofolio</div>
+                <div className="text-xs text-slate-400">
+                  Ekuitas Portofolio <InfoTooltip termKey="unrealized_pnl" />
+                </div>
                 <div className="text-lg font-semibold text-white">
                   Rp {formatNumber(portfolio.total_equity_idr, 0)}
                 </div>
               </div>
               <div>
-                <div className="text-xs text-slate-400">PnL Harian</div>
+                <div className="text-xs text-slate-400">
+                  PnL Harian <InfoTooltip termKey="daily_loss_limit" />
+                </div>
                 <div
                   className={`text-lg font-semibold ${
                     portfolio.daily_pnl_pct >= 0 ? "text-emerald-400" : "text-rose-400"
@@ -113,7 +161,9 @@ export default function OverviewPage() {
                 </div>
               </div>
               <div>
-                <div className="text-xs text-slate-400">Drawdown (Batas 10%)</div>
+                <div className="text-xs text-slate-400">
+                  Drawdown (Batas 10%) <InfoTooltip termKey="drawdown" />
+                </div>
                 <div
                   className={`text-lg font-semibold ${
                     portfolio.drawdown_pct >= 10 ? "text-rose-400" : "text-slate-100"
@@ -129,15 +179,24 @@ export default function OverviewPage() {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleRunCollector}
-              disabled={collecting}
-              className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${collecting ? "animate-spin" : ""}`} />
-              {collecting ? "Polling Data..." : "Poll Exchange Sekarang"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/demo"
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                <PlayCircle className="h-3.5 w-3.5" />
+                Buka Demo Trading
+              </Link>
+              <button
+                type="button"
+                onClick={handleRunCollector}
+                disabled={collecting}
+                className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${collecting ? "animate-spin" : ""}`} />
+                {collecting ? "Polling..." : "Poll Exchange"}
+              </button>
+            </div>
           </div>
           {portfolio.warnings.length > 0 && (
             <div className="mt-3 flex flex-col gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
@@ -149,6 +208,37 @@ export default function OverviewPage() {
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {/* Beginner Decision Summary Card */}
+      {guide && regimeMeta && (
+        <section
+          className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4 ${
+            guide.tone === "emerald"
+              ? "border-emerald-500/35 bg-emerald-500/10"
+              : guide.tone === "amber"
+              ? "border-amber-500/35 bg-amber-500/10"
+              : guide.tone === "rose"
+              ? "border-rose-500/35 bg-rose-500/10"
+              : "border-sky-500/35 bg-sky-500/10"
+          }`}
+        >
+          <div className="space-y-1 max-w-3xl">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-200">
+              <Compass className="h-4 w-4" />
+              Ringkasan Keputusan Cepat (Ramah Pemula)
+            </div>
+            <div className="text-sm font-semibold text-white">{guide.headline}</div>
+            <p className="text-xs text-slate-200/90 leading-relaxed">{guide.action}</p>
+          </div>
+          <Link
+            href="/learn"
+            className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/60 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-900"
+          >
+            <GraduationCap className="h-4 w-4 text-emerald-400" />
+            Pelajari Istilah Keuangan
+          </Link>
         </section>
       )}
 
@@ -171,16 +261,19 @@ export default function OverviewPage() {
             </button>
           ))}
         </div>
-        {candlesData && (
+        {candlesData && regimeMeta && (
           <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
             <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
-            <span className="text-slate-400">Regime:</span>
-            <span className="font-semibold text-white">{candlesData.regime}</span>
+            <span className="text-slate-400">Cuaca Pasar:</span>
+            <span className="font-semibold text-white">
+              {candlesData.regime} ({regimeMeta.label})
+            </span>
+            <InfoTooltip termKey="regime" align="right" />
           </div>
         )}
       </section>
 
-      {/* Chart + Quantitative Metrics */}
+      {/* Chart + Quantitative Metrics with Plain Explanations */}
       {loading ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
           Memuat data pasar Agent Tio...
@@ -193,27 +286,82 @@ export default function OverviewPage() {
             symbol={activeAsset.symbol}
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            {[
-              { label: "Close Terakhir", val: formatNumber(Number(snap.close), 2) },
-              { label: "ADX (14)", val: formatNumber(Number(snap.adx_14), 1) },
-              { label: "RSI (14)", val: formatNumber(Number(snap.rsi_14), 1) },
-              { label: "Volume Z-Score", val: formatNumber(Number(snap.volume_zscore_20), 2) },
-              { label: "ATR (14)", val: formatNumber(Number(snap.atr_14), 2) },
-              { label: "Wyckoff", val: String(snap.wyckoff_tag || "NORMAL") },
-            ].map((m) => (
-              <div
-                key={m.label}
-                className="rounded-xl border border-slate-800 bg-slate-900/70 p-3"
-              >
-                <div className="text-[11px] text-slate-400">{m.label}</div>
-                <div className="mt-1 text-sm font-semibold text-white">{m.val}</div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">
+                Close Terakhir <InfoTooltip termKey="entry_price" />
               </div>
-            ))}
+              <div className="mt-1 text-sm font-semibold text-white">
+                {formatNumber(Number(snap.close), 2)}
+              </div>
+              <div className="mt-1 text-[10px] text-slate-400">Harga tutup candle 15m terakhir</div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">
+                ADX (14) <InfoTooltip termKey="adx" />
+              </div>
+              <div className="mt-1 text-sm font-semibold text-white">
+                {formatNumber(adxVal, 1)}
+              </div>
+              <div className="mt-1 text-[10px] text-sky-300">{adxMeta.label}</div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">
+                RSI (14) <InfoTooltip termKey="rsi" />
+              </div>
+              <div className="mt-1 text-sm font-semibold text-white">
+                {formatNumber(rsiVal, 1)}
+              </div>
+              <div className="mt-1 text-[10px] text-emerald-300">{rsiMeta.label}</div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">
+                Volume Z-Score <InfoTooltip termKey="volume_zscore" />
+              </div>
+              <div className="mt-1 text-sm font-semibold text-white">
+                {formatNumber(vzVal, 2)}
+              </div>
+              <div className="mt-1 text-[10px] text-slate-300">{vzMeta.label}</div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">
+                ATR (14) <InfoTooltip termKey="atr" />
+              </div>
+              <div className="mt-1 text-sm font-semibold text-white">
+                {formatNumber(Number(snap.atr_14), 2)}
+              </div>
+              <div className="mt-1 text-[10px] text-slate-400">Rata-rata ayunan per 15m</div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <div className="text-[11px] text-slate-400">
+                Struktur Wyckoff <InfoTooltip termKey="wyckoff" align="right" />
+              </div>
+              <div className="mt-1 text-sm font-semibold text-white truncate">
+                {String(snap.wyckoff_tag || "NORMAL")}
+              </div>
+              <div className="mt-1 text-[10px] text-slate-300">{wyckoffMeta.label}</div>
+            </div>
           </div>
         </>
       ) : (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
-          Belum ada candle closed untuk pair terpilih.
+        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center space-y-3">
+          <div className="text-sm text-slate-300">
+            Belum ada candle closed untuk pair terpilih. Muat data demo agar Anda bisa langsung
+            mencoba grafik, indikator, sinyal, dan simulasi trading!
+          </div>
+          <button
+            type="button"
+            onClick={handleQuickDemoSeed}
+            disabled={collecting}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+          >
+            <Sparkles className="h-4 w-4" />
+            Muat Data Demo Sekarang
+          </button>
         </div>
       )}
 
@@ -231,7 +379,7 @@ export default function OverviewPage() {
             {signals.slice(0, 4).map((s) => (
               <div
                 key={s.id}
-                className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2"
+                className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -246,17 +394,23 @@ export default function OverviewPage() {
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-xs">
                   <div>
-                    <div className="text-slate-400">Entry</div>
+                    <div className="text-slate-400">
+                      Entry <InfoTooltip termKey="entry_price" />
+                    </div>
                     <div className="font-medium text-white">{formatNumber(s.entry_price, 4)}</div>
                   </div>
                   <div>
-                    <div className="text-slate-400">Invalidasi</div>
+                    <div className="text-slate-400">
+                      Invalidasi (SL) <InfoTooltip termKey="invalidation_sl" />
+                    </div>
                     <div className="font-medium text-rose-300">
                       {formatNumber(s.invalidation_price, 4)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-400">Target</div>
+                    <div className="text-slate-400">
+                      Target (TP) <InfoTooltip termKey="target_tp" align="right" />
+                    </div>
                     <div className="font-medium text-emerald-300">
                       {formatNumber(s.target_price, 4)}
                     </div>
@@ -267,12 +421,19 @@ export default function OverviewPage() {
                     <li key={i}>{r}</li>
                   ))}
                 </ul>
-                <div className="border-t border-slate-800 pt-2 text-[11px] text-slate-400 flex justify-between">
+                <div className="border-t border-slate-800 pt-2.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
                   <span>
                     Risiko {s.risk_advice.risk_per_trade_pct ?? 0.75}% • Qty{" "}
-                    {s.risk_advice.suggested_quantity ?? "-"}
+                    {s.risk_advice.suggested_quantity ?? "-"} • R:R{" "}
+                    {s.risk_advice.risk_reward_ratio ?? "-"}
                   </span>
-                  <span>Status: {s.status}</span>
+                  <Link
+                    href={`/demo?signalId=${s.id}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    <PlayCircle className="h-3 w-3" />
+                    Praktik di Demo
+                  </Link>
                 </div>
               </div>
             ))}

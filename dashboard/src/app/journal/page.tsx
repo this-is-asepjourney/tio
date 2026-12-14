@@ -2,30 +2,35 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
+import { InfoTooltip } from "@/components/InfoTooltip";
 import { apiFetch, formatNumber, type JournalTrade, type PortfolioSummary } from "@/lib/api";
 
 export default function JournalPage() {
   const [trades, setTrades] = useState<JournalTrade[]>([]);
   const [portfolio, setPortfolio] = useState<PortfolioSummary | null>(null);
+  const [modeFilter, setModeFilter] = useState<"all" | "real" | "demo">("all");
   const [exchange, setExchange] = useState("indodax");
   const [symbol, setSymbol] = useState("BTC/IDR");
   const [entryPrice, setEntryPrice] = useState("");
   const [quantity, setQuantity] = useState("");
   const [signalId, setSignalId] = useState("");
   const [invalidationPrice, setInvalidationPrice] = useState("");
+  const [targetPrice, setTargetPrice] = useState("");
   const [notes, setNotes] = useState("");
   const [closingId, setClosingId] = useState<number | null>(null);
   const [exitPrice, setExitPrice] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    const query =
+      modeFilter === "real" ? "?is_demo=false" : modeFilter === "demo" ? "?is_demo=true" : "";
     const [tr, port] = await Promise.all([
-      apiFetch<JournalTrade[]>("/api/journal/trades"),
+      apiFetch<JournalTrade[]>(`/api/journal/trades${query}`),
       apiFetch<PortfolioSummary>("/api/portfolio/summary"),
     ]);
     setTrades(tr);
     setPortfolio(port);
-  }, []);
+  }, [modeFilter]);
 
   useEffect(() => {
     void loadData();
@@ -45,6 +50,8 @@ export default function JournalPage() {
           quantity: Number(quantity),
           signal_id: signalId ? Number(signalId) : null,
           invalidation_price: invalidationPrice ? Number(invalidationPrice) : null,
+          target_price: targetPrice ? Number(targetPrice) : null,
+          is_demo: false,
           notes,
         }),
       });
@@ -52,6 +59,7 @@ export default function JournalPage() {
       setQuantity("");
       setSignalId("");
       setInvalidationPrice("");
+      setTargetPrice("");
       setNotes("");
       await loadData();
     } catch (err) {
@@ -77,12 +85,34 @@ export default function JournalPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold text-white">Jurnal Transaksi & Portofolio Manual</h1>
-        <p className="text-xs text-slate-400">
-          Catat order manual untuk memantau selisih harga sinyal vs eksekusi (slippage), realized
-          PnL, dan kepatuhan batas risiko.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-white">Jurnal Transaksi & Portofolio Manual</h1>
+          <p className="text-xs text-slate-400">
+            Catat order manual nyata untuk memantau selisih harga sinyal vs eksekusi (slippage),
+            realized PnL setelah biaya/pajak, dan kepatuhan batas risiko.
+          </p>
+        </div>
+        <div className="flex gap-1.5">
+          {[
+            { k: "all", label: "Semua" },
+            { k: "real", label: "Jurnal Real" },
+            { k: "demo", label: "Latihan Demo" },
+          ].map((tab) => (
+            <button
+              key={tab.k}
+              type="button"
+              onClick={() => setModeFilter(tab.k as "all" | "real" | "demo")}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                modeFilter === tab.k
+                  ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300"
+                  : "border-slate-800 bg-slate-900 text-slate-300"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {error && (
@@ -94,7 +124,7 @@ export default function JournalPage() {
       {portfolio && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-            <div className="text-xs text-slate-400">Total Ekuitas</div>
+            <div className="text-xs text-slate-400">Total Ekuitas (Real)</div>
             <div className="text-base font-semibold text-white">
               Rp {formatNumber(portfolio.total_equity_idr, 0)}
             </div>
@@ -112,7 +142,9 @@ export default function JournalPage() {
             </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-            <div className="text-xs text-slate-400">Drawdown</div>
+            <div className="text-xs text-slate-400">
+              Drawdown <InfoTooltip termKey="drawdown" align="right" />
+            </div>
             <div className="text-base font-semibold text-amber-300">
               {portfolio.drawdown_pct.toFixed(2)}%
             </div>
@@ -125,8 +157,10 @@ export default function JournalPage() {
         onSubmit={handleCreate}
         className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3"
       >
-        <div className="text-sm font-semibold text-white">Catat Transaksi Manual</div>
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="text-sm font-semibold text-white">
+          Catat Transaksi Manual Nyata (otomatis hitung estimasi fee & pajak bila dikosongkan)
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-7">
           <select
             value={exchange}
             onChange={(e) => setExchange(e.target.value)}
@@ -163,9 +197,17 @@ export default function JournalPage() {
           <input
             type="number"
             step="any"
-            placeholder="Level Invalidasi"
+            placeholder="Stop Loss (Invalidasi)"
             value={invalidationPrice}
             onChange={(e) => setInvalidationPrice(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+          />
+          <input
+            type="number"
+            step="any"
+            placeholder="Target Profit (TP)"
+            value={targetPrice}
+            onChange={(e) => setTargetPrice(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
           />
           <input
@@ -202,70 +244,88 @@ export default function JournalPage() {
               <th className="py-2 pr-3">Pair</th>
               <th className="py-2 pr-3">Entry</th>
               <th className="py-2 pr-3">Qty</th>
-              <th className="py-2 pr-3">Slippage Sinyal</th>
-              <th className="py-2 pr-3">Exit</th>
-              <th className="py-2 pr-3">Net PnL</th>
+              <th className="py-2 pr-3">
+                Slippage Sinyal <InfoTooltip termKey="slippage_bps" />
+              </th>
+              <th className="py-2 pr-3">Exit / Kini</th>
+              <th className="py-2 pr-3">
+                PnL (Net / Unrealized) <InfoTooltip termKey="unrealized_pnl" />
+              </th>
               <th className="py-2 pr-3">Status</th>
               <th className="py-2">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/60">
-            {trades.map((tr) => (
-              <tr key={tr.id}>
-                <td className="py-2.5 pr-3 text-slate-400">#{tr.id}</td>
-                <td className="py-2.5 pr-3 font-medium text-white">
-                  {tr.symbol} ({tr.exchange})
-                </td>
-                <td className="py-2.5 pr-3">{formatNumber(tr.entry_price, 4)}</td>
-                <td className="py-2.5 pr-3">{tr.quantity}</td>
-                <td className="py-2.5 pr-3">
-                  {tr.signal_vs_exec_slippage_bps !== null
-                    ? `${tr.signal_vs_exec_slippage_bps.toFixed(1)} bps`
-                    : "-"}
-                </td>
-                <td className="py-2.5 pr-3">
-                  {tr.exit_price !== null ? formatNumber(tr.exit_price, 4) : "-"}
-                </td>
-                <td
-                  className={`py-2.5 pr-3 font-medium ${
-                    (tr.realized_pnl || 0) >= 0 ? "text-emerald-400" : "text-rose-400"
-                  }`}
-                >
-                  {tr.realized_pnl !== null ? formatNumber(tr.realized_pnl, 2) : "-"}
-                </td>
-                <td className="py-2.5 pr-3">{tr.status}</td>
-                <td className="py-2.5">
-                  {tr.status === "OPEN" &&
-                    (closingId === tr.id ? (
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="number"
-                          step="any"
-                          placeholder="Harga exit"
-                          value={exitPrice}
-                          onChange={(e) => setExitPrice(e.target.value)}
-                          className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs"
-                        />
+            {trades.map((tr) => {
+              const pnl = tr.status === "CLOSED" ? tr.realized_pnl : tr.unrealized_pnl;
+              return (
+                <tr key={tr.id}>
+                  <td className="py-2.5 pr-3 text-slate-400">
+                    #{tr.id}{" "}
+                    {tr.is_demo && (
+                      <span className="ml-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                        DEMO
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2.5 pr-3 font-medium text-white">
+                    {tr.symbol} ({tr.exchange})
+                  </td>
+                  <td className="py-2.5 pr-3">{formatNumber(tr.entry_price, 4)}</td>
+                  <td className="py-2.5 pr-3">{tr.quantity}</td>
+                  <td className="py-2.5 pr-3">
+                    {tr.signal_vs_exec_slippage_bps !== null
+                      ? `${tr.signal_vs_exec_slippage_bps.toFixed(1)} bps`
+                      : "-"}
+                  </td>
+                  <td className="py-2.5 pr-3">
+                    {tr.exit_price !== null
+                      ? formatNumber(tr.exit_price, 4)
+                      : tr.current_price !== null
+                      ? `~${formatNumber(tr.current_price, 4)}`
+                      : "-"}
+                  </td>
+                  <td
+                    className={`py-2.5 pr-3 font-medium ${
+                      (pnl || 0) >= 0 ? "text-emerald-400" : "text-rose-400"
+                    }`}
+                  >
+                    {pnl !== null && pnl !== undefined ? formatNumber(pnl, 2) : "-"}
+                  </td>
+                  <td className="py-2.5 pr-3">{tr.status}</td>
+                  <td className="py-2.5">
+                    {tr.status === "OPEN" &&
+                      (closingId === tr.id ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder="Harga exit"
+                            value={exitPrice}
+                            onChange={(e) => setExitPrice(e.target.value)}
+                            className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleCloseTrade(tr.id)}
+                            className="rounded bg-sky-600 px-2 py-1 text-[11px] text-white"
+                          >
+                            OK
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => handleCloseTrade(tr.id)}
-                          className="rounded bg-sky-600 px-2 py-1 text-[11px] text-white"
+                          onClick={() => setClosingId(tr.id)}
+                          className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
                         >
-                          OK
+                          Tutup Posisi
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setClosingId(tr.id)}
-                        className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
-                      >
-                        Tutup Posisi
-                      </button>
-                    ))}
-                </td>
-              </tr>
-            ))}
+                      ))}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -123,6 +123,8 @@ class JournalTradeCreate(BaseModel):
     fee_amount: float = 0.0
     tax_amount: float = 0.0
     invalidation_price: float | None = None
+    target_price: float | None = None
+    is_demo: bool = False
     emotions_tag: str = "disiplin"
     notes: str = ""
 
@@ -151,6 +153,8 @@ class JournalTradeOut(BaseModel):
     exit_fee_amount: float
     exit_tax_amount: float
     invalidation_price: float | None = None
+    target_price: float | None = None
+    is_demo: bool = False
     planned_risk_amount: float | None = None
     realized_pnl: float | None = None
     realized_pnl_pct: float | None = None
@@ -158,3 +162,39 @@ class JournalTradeOut(BaseModel):
     signal_vs_exec_slippage_bps: float | None = None
     emotions_tag: str
     notes: str
+    current_price: float | None = None
+    notional_value: float | None = None
+    unrealized_pnl: float | None = None
+    unrealized_pnl_pct: float | None = None
+    unrealized_r_multiple: float | None = None
+    distance_to_sl_pct: float | None = None
+    distance_to_tp_pct: float | None = None
+
+
+class DemoSeedRequest(BaseModel):
+    reset_candles: bool = False
+    initial_capital_idr: float = 100_000_000.0
+
+
+class DemoOpenRequest(BaseModel):
+    exchange: str = "indodax"
+    symbol: str = "BTC/IDR"
+    side: str = "BUY"
+    entry_price: float | None = Field(default=None, gt=0)
+    quantity: float | None = Field(default=None, gt=0)
+    risk_pct: float | None = Field(default=0.75, gt=0, le=5.0)
+    invalidation_price: float | None = Field(default=None, gt=0)
+    target_price: float | None = Field(default=None, gt=0)
+    signal_id: int | None = None
+    emotions_tag: str = "latihan_demo"
+    notes: str = ""
+
+
+class DemoCloseRequest(BaseModel):
+    exit_price: float | None = Field(default=None, gt=0)
+    notes: str | None = None
+
+
+class DemoSimulateRequest(BaseModel):
+    bars: int = Field(default=1, ge=1, le=20)
+    scenario: str = "neutral"

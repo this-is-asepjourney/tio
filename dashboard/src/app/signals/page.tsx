@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, CheckCircle2, PlayCircle, RefreshCw } from "lucide-react";
+import { InfoTooltip } from "@/components/InfoTooltip";
 import { apiFetch, formatNumber, type AnomalyItem, type Signal } from "@/lib/api";
 
 export default function SignalsPage() {
@@ -119,23 +121,31 @@ export default function SignalsPage() {
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
                   <div>
-                    <div className="text-slate-400">Entry Referensi</div>
+                    <div className="text-slate-400">
+                      Entry Referensi <InfoTooltip termKey="entry_price" />
+                    </div>
                     <div className="font-medium text-white">{formatNumber(s.entry_price, 4)}</div>
                   </div>
                   <div>
-                    <div className="text-slate-400">Invalidasi (Stop)</div>
+                    <div className="text-slate-400">
+                      Invalidasi (Stop) <InfoTooltip termKey="invalidation_sl" />
+                    </div>
                     <div className="font-medium text-rose-300">
                       {formatNumber(s.invalidation_price, 4)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-400">Target</div>
+                    <div className="text-slate-400">
+                      Target (TP) <InfoTooltip termKey="target_tp" />
+                    </div>
                     <div className="font-medium text-emerald-300">
                       {formatNumber(s.target_price, 4)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-400">Vol Z-Score / Spread</div>
+                    <div className="text-slate-400">
+                      Vol Z / Spread <InfoTooltip termKey="spread_bps" align="right" />
+                    </div>
                     <div className="font-medium text-slate-200">
                       {s.volume_zscore.toFixed(2)} /{" "}
                       {s.spread_bps !== null ? `${s.spread_bps.toFixed(1)} bps` : "-"}
@@ -154,7 +164,7 @@ export default function SignalsPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
                   <div>
-                    Saran Risiko:{" "}
+                    Saran Risiko <InfoTooltip termKey="position_sizing" />:{" "}
                     <span className="text-white font-medium">
                       {s.risk_advice.risk_per_trade_pct ?? 0.75}% modal
                     </span>{" "}
@@ -167,15 +177,24 @@ export default function SignalsPage() {
                       {s.risk_advice.risk_reward_ratio ?? "-"}
                     </span>
                   </div>
-                  <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                      s.status === "EVALUATED"
-                        ? "bg-sky-500/20 text-sky-300"
-                        : "bg-amber-500/20 text-amber-300"
-                    }`}
-                  >
-                    {s.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={`/demo?signalId=${s.id}`}
+                      className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+                    >
+                      <PlayCircle className="h-3 w-3" />
+                      Praktik di Demo
+                    </Link>
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        s.status === "EVALUATED"
+                          ? "bg-sky-500/20 text-sky-300"
+                          : "bg-amber-500/20 text-amber-300"
+                      }`}
+                    >
+                      {s.status}
+                    </span>
+                  </div>
                 </div>
 
                 {s.outcome && (
@@ -187,6 +206,7 @@ export default function SignalsPage() {
                         {s.outcome.close_return_pct.toFixed(2)}% | MFE{" "}
                         {s.outcome.max_favorable_excursion_pct.toFixed(2)}% | MAE{" "}
                         {s.outcome.max_adverse_excursion_pct.toFixed(2)}%
+                        <InfoTooltip termKey="mfe_mae" />
                       </span>
                     </div>
                     <span className="font-semibold text-white">
@@ -201,7 +221,7 @@ export default function SignalsPage() {
 
         <aside className="space-y-3">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Anomali Scanner
+            Anomali Scanner <InfoTooltip termKey="volume_zscore" align="right" />
           </h2>
           {anomalies.length === 0 ? (
             <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-400">

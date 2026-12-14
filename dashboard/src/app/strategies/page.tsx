@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
+import { InfoTooltip } from "@/components/InfoTooltip";
 import {
   apiFetch,
   formatNumber,
@@ -64,7 +65,8 @@ export default function StrategiesPage() {
         <h1 className="text-xl font-semibold text-white">Kartu Strategi & Backtest</h1>
         <p className="text-xs text-slate-400">
           Setiap strategi punya hipotesis, regime yang cocok, syarat entry/exit/invalidasi, serta
-          uji out-of-sample melawan benchmark beli-dan-tahan BTC (termasuk fee, pajak, slippage).
+          uji out-of-sample <InfoTooltip termKey="walk_forward" /> melawan benchmark beli-dan-tahan
+          BTC (termasuk fee, pajak, slippage).
         </p>
       </div>
 
@@ -102,7 +104,9 @@ export default function StrategiesPage() {
                 </ul>
               </div>
               <div>
-                <div className="font-medium text-slate-200">Invalidasi:</div>
+                <div className="font-medium text-slate-200">
+                  Invalidasi <InfoTooltip termKey="invalidation_sl" />:
+                </div>
                 <ul className="list-disc pl-4 text-rose-300/90">
                   {st.invalidation_rules.map((r, i) => (
                     <li key={i}>{r}</li>
@@ -112,7 +116,7 @@ export default function StrategiesPage() {
             </div>
             {st.validation_summary && (
               <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-xs text-slate-300">
-                Walk-Forward OOS: Avg Expectancy{" "}
+                Walk-Forward OOS <InfoTooltip termKey="walk_forward" />: Avg Expectancy{" "}
                 <span className="font-semibold text-white">
                   {st.validation_summary.avg_oos_expectancy_r}R
                 </span>{" "}
@@ -158,7 +162,9 @@ export default function StrategiesPage() {
             </select>
           </div>
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Slippage / side (bps)</label>
+            <label className="block text-[11px] text-slate-400 mb-1">
+              Slippage / side (bps) <InfoTooltip termKey="slippage_bps" />
+            </label>
             <input
               type="number"
               value={slippageBps}
@@ -182,8 +188,9 @@ export default function StrategiesPage() {
         {result && (
           <div className="space-y-4 pt-2 border-t border-slate-800">
             <div className="text-xs text-slate-400">
-              Biaya per sisi: Fee {result.fee_pct_per_side}% + Pajak {result.tax_pct_per_side}% +
-              Slippage {result.slippage_bps_per_side} bps • Rekomendasi:{" "}
+              Biaya per sisi <InfoTooltip termKey="fee_tax_id" />: Fee {result.fee_pct_per_side}%
+              + Pajak {result.tax_pct_per_side}% + Slippage {result.slippage_bps_per_side} bps •
+              Rekomendasi:{" "}
               <span
                 className={`font-semibold ${
                   result.metrics.recommendation === "ACTIVE"
@@ -194,23 +201,65 @@ export default function StrategiesPage() {
                 {result.metrics.recommendation}
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-              {[
-                { label: "Total Trade", val: String(result.metrics.total_trades) },
-                { label: "Win Rate", val: `${result.metrics.win_rate_pct}%` },
-                { label: "Expectancy (R)", val: `${result.metrics.expectancy_r}R` },
-                { label: "Profit Factor", val: String(result.metrics.profit_factor) },
-                { label: "Max Drawdown", val: `${result.metrics.max_drawdown_pct}%` },
-                { label: "Sharpe / Sortino", val: `${result.metrics.sharpe_ratio} / ${result.metrics.sortino_ratio}` },
-                { label: "Return Strategi", val: `${result.metrics.total_return_pct}%` },
-                { label: "Beli-Tahan BTC", val: `${result.metrics.btc_buy_and_hold_return_pct}%` },
-                { label: "Excess vs BTC", val: `${result.metrics.excess_return_vs_btc_pct}%` },
-              ].map((k) => (
-                <div key={k.label} className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                  <div className="text-[11px] text-slate-400">{k.label}</div>
-                  <div className="mt-1 text-sm font-semibold text-white">{k.val}</div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="text-[11px] text-slate-400">Total Trade / Win Rate</div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  {result.metrics.total_trades} ({result.metrics.win_rate_pct}%)
                 </div>
-              ))}
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="text-[11px] text-slate-400">
+                  Expectancy (R) <InfoTooltip termKey="expectancy_r" />
+                </div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  {result.metrics.expectancy_r}R
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="text-[11px] text-slate-400">
+                  Profit Factor <InfoTooltip termKey="profit_factor" />
+                </div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  {result.metrics.profit_factor}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="text-[11px] text-slate-400">
+                  Max Drawdown <InfoTooltip termKey="drawdown" />
+                </div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  {result.metrics.max_drawdown_pct}%
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="text-[11px] text-slate-400">
+                  Sharpe / Sortino <InfoTooltip termKey="sharpe_sortino" align="right" />
+                </div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  {result.metrics.sharpe_ratio} / {result.metrics.sortino_ratio}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="text-[11px] text-slate-400">Return Strategi</div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  {result.metrics.total_return_pct}%
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="text-[11px] text-slate-400">
+                  Beli-Tahan BTC <InfoTooltip termKey="walk_forward" />
+                </div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  {result.metrics.btc_buy_and_hold_return_pct}%
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="text-[11px] text-slate-400">Selisih vs BTC</div>
+                <div className="mt-1 text-sm font-semibold text-white">
+                  {result.metrics.excess_return_vs_btc_pct}%
+                </div>
+              </div>
             </div>
 
             {result.trades.length > 0 && (

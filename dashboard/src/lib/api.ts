@@ -175,6 +175,8 @@ export interface JournalTrade {
   exit_time: string | null;
   exit_price: number | null;
   invalidation_price: number | null;
+  target_price: number | null;
+  is_demo: boolean;
   planned_risk_amount: number | null;
   realized_pnl: number | null;
   realized_pnl_pct: number | null;
@@ -182,6 +184,62 @@ export interface JournalTrade {
   signal_vs_exec_slippage_bps: number | null;
   emotions_tag: string;
   notes: string;
+  current_price: number | null;
+  notional_value: number | null;
+  unrealized_pnl: number | null;
+  unrealized_pnl_pct: number | null;
+  unrealized_r_multiple: number | null;
+  distance_to_sl_pct: number | null;
+  distance_to_tp_pct: number | null;
+}
+
+export interface DemoSummary {
+  snapshot_time: string;
+  initial_capital_idr: number;
+  total_equity_idr: number;
+  cash_idr: number;
+  realized_pnl_idr: number;
+  unrealized_pnl_idr: number;
+  open_positions_count: number;
+  open_exposure_pct: number;
+  daily_pnl_idr: number;
+  daily_pnl_pct: number;
+  peak_equity_idr: number;
+  drawdown_pct: number;
+  total_closed_trades: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  holdings: Record<string, number>;
+  warnings: string[];
+  open_trades: JournalTrade[];
+  closed_trades: JournalTrade[];
+}
+
+export interface DemoOpenResponse {
+  trade: JournalTrade;
+  risk_warnings: string[];
+  summary: DemoSummary;
+}
+
+export interface DemoSimulateResponse {
+  bars_simulated: number;
+  scenario: string;
+  price_updates: Array<{
+    exchange: string;
+    symbol: string;
+    new_close: number;
+    change_pct: number;
+  }>;
+  auto_closed_trades: Array<{
+    trade_id: number;
+    symbol: string;
+    reason: string;
+    exit_price: number;
+    realized_pnl: number;
+  }>;
+  new_signals_count: number;
+  new_anomalies_count: number;
+  summary: DemoSummary;
 }
 
 export interface PortfolioSummary {

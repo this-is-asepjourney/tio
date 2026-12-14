@@ -16,14 +16,22 @@ router = APIRouter(prefix="/api", tags=["journal_and_research"])
 
 
 @router.get("/journal/trades", response_model=list[JournalTradeOut])
-def list_journal_trades(db: Session = Depends(get_db)) -> list[JournalTrade]:
-    return list(db.scalars(select(JournalTrade).order_by(JournalTrade.entry_time.desc())).all())
+def list_journal_trades(
+    is_demo: bool | None = None,
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    stmt = select(JournalTrade).order_by(JournalTrade.entry_time.desc())
+    if is_demo is not None:
+        stmt = stmt.where(JournalTrade.is_demo.is_(is_demo))
+    rows = db.scalars(stmt).all()
+    svc = JournalService()
+    return [svc.enrich_trade(db, tr) for tr in rows]
 
 
 @router.post("/journal/trades", response_model=JournalTradeOut)
 def create_journal_trade(
     payload: JournalTradeCreate, db: Session = Depends(get_db)
-) -> JournalTrade:
+) -> dict[str, Any]:
     svc = JournalService()
     trade = svc.create_trade(
         db,
@@ -36,11 +44,13 @@ def create_journal_trade(
         fee_amount=payload.fee_amount,
         tax_amount=payload.tax_amount,
         invalidation_price=payload.invalidation_price,
+        target_price=payload.target_price,
+        is_demo=payload.is_demo,
         emotions_tag=payload.emotions_tag,
         notes=payload.notes,
     )
-    svc.compute_portfolio_snapshot(db)
-    return trade
+    svc.compute_portfolio_snapshot(db, is_demo=payload.is_demo)
+    return svc.enrich_trade(db, trade)
 
 
 @router.post("/journal/trades/{trade_id}/close", response_model=JournalTradeOut)
@@ -48,7 +58,7 @@ def close_journal_trade(
     trade_id: int,
     payload: JournalTradeClose,
     db: Session = Depends(get_db),
-) -> JournalTrade:
+) -> dict[str, Any]:
     svc = JournalService()
     try:
         trade = svc.close_trade(
@@ -61,8 +71,8 @@ def close_journal_trade(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    svc.compute_portfolio_snapshot(db)
-    return trade
+    svc.compute_portfolio_snapshot(db, is_demo=trade.is_demo)
+    return svc.enrich_trade(db, trade)
 
 
 @router.get("/portfolio/summary")

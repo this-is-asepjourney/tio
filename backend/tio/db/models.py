@@ -204,6 +204,8 @@ class JournalTrade(Base):
     exit_fee_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     exit_tax_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     invalidation_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     planned_risk_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
     realized_pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
     realized_pnl_pct: Mapped[float | None] = mapped_column(Float, nullable=True)

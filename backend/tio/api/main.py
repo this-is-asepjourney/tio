@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from tio.api.routes import journal, market, signals
+from tio.api.routes import demo, journal, market, signals
 from tio.config import get_settings
 from tio.db.session import SessionLocal, init_db
 from tio.scheduler.jobs import TioScheduler
@@ -47,6 +47,7 @@ def create_app() -> FastAPI:
     app.include_router(market.router)
     app.include_router(signals.router)
     app.include_router(journal.router)
+    app.include_router(demo.router)
     return app
 
 

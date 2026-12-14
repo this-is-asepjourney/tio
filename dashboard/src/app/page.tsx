@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -45,9 +45,9 @@ export default function OverviewPage() {
   const [loading, setLoading] = useState(true);
   const [collecting, setCollecting] = useState(false);
 
-  const loadBase = useCallback(async () => {
+  const loadBase = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const [assetList, signalList, port] = await Promise.all([
         apiFetch<Asset[]>("/api/assets"),
@@ -60,12 +60,12 @@ export default function OverviewPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal terhubung ke backend Agent Tio.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadBase();
+    void loadBase(false);
   }, [loadBase]);
 
   const activeAsset = assets[selectedIdx];
@@ -120,7 +120,7 @@ export default function OverviewPage() {
     onPeriodicRefresh: () => {
       void loadCandles();
       void loadAnalysis(false, false);
-      void loadBase();
+      void loadBase(true);
     },
   });
 
@@ -128,7 +128,9 @@ export default function OverviewPage() {
     try {
       setCollecting(true);
       await apiFetch("/api/collector/run", { method: "POST" });
-      await loadBase();
+      await loadBase(true);
+      await loadCandles();
+      await loadAnalysis(false, false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Collector gagal dijalankan.");
     } finally {
@@ -140,13 +142,35 @@ export default function OverviewPage() {
     try {
       setCollecting(true);
       await apiFetch("/api/demo/seed", { method: "POST", body: JSON.stringify({}) });
-      await loadBase();
+      await loadBase(false);
+      await loadCandles();
+      await loadAnalysis(true, false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal memuat data demo.");
     } finally {
       setCollecting(false);
     }
   };
+
+  const planEntry = realtimeAnalysis?.trade_plan.entry_price;
+  const planSl = realtimeAnalysis?.trade_plan.invalidation_price;
+  const planTp1 = realtimeAnalysis?.trade_plan.target_price_1;
+  const planSup = realtimeAnalysis?.trade_plan.support_level;
+  const planRes = realtimeAnalysis?.trade_plan.resistance_level;
+
+  const tradePlanLines = useMemo(
+    () =>
+      planEntry
+        ? {
+            entry: planEntry,
+            stopLoss: planSl,
+            target1: planTp1,
+            support: planSup,
+            resistance: planRes,
+          }
+        : null,
+    [planEntry, planSl, planTp1, planSup, planRes]
+  );
 
   const snap = candlesData?.latest_indicators || {};
   const rsiVal = snap.rsi_14 !== undefined && snap.rsi_14 !== null ? Number(snap.rsi_14) : null;
@@ -299,22 +323,14 @@ export default function OverviewPage() {
             refreshIntervalSec={refreshIntervalSec}
             onRefreshIntervalChange={setRefreshIntervalSec}
             streamStatus={streamStatus}
-            tradePlanLines={
-              realtimeAnalysis
-                ? {
-                    entry: realtimeAnalysis.trade_plan.entry_price,
-                    stopLoss: realtimeAnalysis.trade_plan.invalidation_price,
-                    target1: realtimeAnalysis.trade_plan.target_price_1,
-                    support: realtimeAnalysis.trade_plan.support_level,
-                    resistance: realtimeAnalysis.trade_plan.resistance_level,
-                  }
-                : null
-            }
+            tradePlanLines={tradePlanLines}
           />
           <RealtimeAdvisorPanel
             analysis={realtimeAnalysis}
             loadingLlm={loadingLlm}
+            equityDefaultIdr={portfolio?.total_equity_idr ?? 100_000_000}
             onRefreshLlm={() => void loadAnalysis(true, true)}
+            onActionDone={() => void loadBase(true)}
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">

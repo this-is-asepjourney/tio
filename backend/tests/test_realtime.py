@@ -110,6 +110,25 @@ def test_multi_timeframe_candles_and_ticker_endpoints(monkeypatch) -> None:
         assert len(adv["layers"]) == 5
         plan = adv["trade_plan"]
         assert plan["invalidation_price"] < plan["entry_price"] < plan["target_price_1"]
+        assert plan["break_even_price"] > plan["entry_price"]
+        assert "stage_1_filter" in adv["stages"]
+        assert "stage_2_plan" in adv["stages"]
+        assert "stage_3_execution" in adv["stages"]
         assert "ringkasan_eksekutif" in adv["llm_explanation"]
+
+        r_ask = client.post(
+            "/api/analysis/ask",
+            json={
+                "exchange": "indodax",
+                "symbol": "BTC/IDR",
+                "timeframe": "15m",
+                "question": "Berapa harga balik modal setelah fee dan pajak?",
+                "live": False,
+            },
+        )
+        assert r_ask.status_code == 200
+        ask_body = r_ask.json()
+        assert "answer" in ask_body and len(ask_body["answer"]) > 10
+        assert "caution_note" in ask_body
     finally:
         get_settings.cache_clear()

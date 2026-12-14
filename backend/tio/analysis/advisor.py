@@ -325,10 +325,28 @@ class RealtimeAdvisorService:
         readiness_score = min(100, sum(int(layer["score"]) for layer in layers))
 
         waiting_conditions: list[str] = []
+        ma200_raw = snap.get("ma_200")
+        ma200_price = float(ma200_raw) if ma200_raw is not None else None
+        distance_to_ma200_pct = (
+            round(((current_price - ma200_price) / ma200_price) * 100.0, 2)
+            if ma200_price and ma200_price > 0
+            else None
+        )
+        ma200_locked = bool(
+            ma200_price is not None
+            and current_price < ma200_price
+            and regime_info.regime != "SIDEWAYS"
+        )
+
         if regime_info.regime == "RISK_OFF":
             waiting_conditions.append("Menunggu volatilitas pasar mereda dari mode RISK_OFF.")
-        elif regime_info.regime == "TRENDING_DOWN":
-            waiting_conditions.append("Harga masih di bawah tren utama (MA 200); tunggu pembalikan naik.")
+        elif regime_info.regime == "TRENDING_DOWN" or ma200_locked:
+            waiting_conditions.append(
+                f"Harga ({current_price:,.2f}) masih di bawah MA 200 ({ma200_price:,.2f}) — "
+                "kunci anti-FOMO aktif, tunggu tembus & close di atas MA 200."
+                if ma200_price
+                else "Harga masih di bawah tren utama; tunggu pembalikan naik."
+            )
         if matched_candidate is None:
             if regime_info.regime == "SIDEWAYS":
                 waiting_conditions.append(
@@ -351,7 +369,12 @@ class RealtimeAdvisorService:
         if regime_info.regime == "RISK_OFF" or advice.is_blocked_by_warning or liquidity_failed:
             verdict = "AVOID"
             action_label = "HINDARI / SIAGA RISIKO"
-        elif matched_candidate is not None or (
+        elif ma200_locked or regime_info.regime == "TRENDING_DOWN":
+            verdict = "WATCH_WAIT"
+            action_label = "PANTAU & TUNGGU (DI BAWAH MA 200)"
+        elif (
+            matched_candidate is not None and advice.risk_reward_ratio >= 1.2
+        ) or (
             readiness_score >= 75
             and regime_info.regime in {"TRENDING_UP", "SIDEWAYS"}
             and advice.risk_reward_ratio >= 1.5
@@ -366,6 +389,20 @@ class RealtimeAdvisorService:
         est_fee_tax = round(advice.suggested_notional_quote * (fee_rate + tax_rate), 4)
         max_loss_quote = round(advice.risk_amount_quote + est_fee_tax * 2, 4)
         target_1_pct = round(((tp1_px - entry_px) / entry_px) * 100.0, 2) if entry_px > 0 else 0.0
+        one_side_cost = fee_rate + tax_rate
+        break_even_price = round(
+            entry_px * (1.0 + one_side_cost) / max(1.0 - one_side_cost, 0.01),
+            6,
+        )
+        round_trip_cost_pct = (
+            round(((break_even_price - entry_px) / entry_px) * 100.0, 2)
+            if entry_px > 0
+            else 0.0
+        )
+        trigger_price_bullish = round(
+            max(resistance_20, ma200_price or 0.0) if current_price < (ma200_price or 0.0) else entry_px,
+            6,
+        )
 
         trade_plan = {
             "action_label": action_label,
@@ -381,6 +418,12 @@ class RealtimeAdvisorService:
             "target_price_2": round(tp2_px, 6),
             "support_level": round(support_20, 6),
             "resistance_level": round(resistance_20, 6),
+            "ma200_price": round(ma200_price, 6) if ma200_price else None,
+            "distance_to_ma200_pct": distance_to_ma200_pct,
+            "ma200_locked": ma200_locked,
+            "break_even_price": break_even_price,
+            "round_trip_cost_pct": round_trip_cost_pct,
+            "trigger_price_bullish": trigger_price_bullish,
             "risk_reward_ratio": advice.risk_reward_ratio,
             "stop_distance_pct": advice.stop_distance_pct,
             "target_1_pct": target_1_pct,
@@ -391,6 +434,41 @@ class RealtimeAdvisorService:
             "estimated_fee_tax_quote": est_fee_tax,
             "max_loss_quote": max_loss_quote,
             "warnings": advice.warnings,
+        }
+
+        stages = {
+            "stage_1_filter": {
+                "status": "BLOCKED"
+                if verdict == "AVOID"
+                else ("READY" if verdict == "BUY_SETUP" else "LOCKED_WAIT"),
+                "ma200_locked": ma200_locked,
+                "distance_to_ma200_pct": distance_to_ma200_pct,
+                "readiness_score": readiness_score,
+                "min_score_required": 75,
+                "summary": (
+                    "Lolos seluruh filter kondisi & tren."
+                    if verdict == "BUY_SETUP"
+                    else (waiting_conditions[0] if waiting_conditions else regime_info.reason)
+                ),
+            },
+            "stage_2_plan": {
+                "break_even_price": break_even_price,
+                "round_trip_cost_pct": round_trip_cost_pct,
+                "trigger_price_bullish": trigger_price_bullish,
+                "trigger_price_invalidation": round(inv_px, 6),
+                "risk_per_trade_pct": advice.risk_per_trade_pct,
+                "atr_stop_multiplier": self.config.risk.atr_stop_multiplier,
+            },
+            "stage_3_execution": {
+                "can_execute_now": verdict == "BUY_SETUP",
+                "recommended_mode": "DEMO_OR_MANUAL" if verdict == "BUY_SETUP" else "DEMO_FIRST",
+                "checklist": [
+                    f"Skor kesiapan >= 75 dan tidak terkunci MA 200 (saat ini {readiness_score}/100)",
+                    f"Ukuran posisi sesuai risiko {advice.risk_per_trade_pct}% ({advice.suggested_quantity} unit)",
+                    f"Stop Loss wajib disiapkan di {round(inv_px, 6)} (-{advice.stop_distance_pct}%)",
+                    f"Target di atas harga break-even ({break_even_price}, biaya +{round_trip_cost_pct}%)",
+                ],
+            },
         }
 
         recent_news = db.scalars(
@@ -452,5 +530,6 @@ class RealtimeAdvisorService:
             "layers": layers,
             "waiting_conditions": waiting_conditions,
             "trade_plan": trade_plan,
+            "stages": stages,
             "llm_explanation": llm_explanation.model_dump(),
         }

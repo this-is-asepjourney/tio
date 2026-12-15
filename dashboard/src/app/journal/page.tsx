@@ -2,8 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
+import { FormattedNumberInput } from "@/components/FormattedNumberInput";
 import { InfoTooltip } from "@/components/InfoTooltip";
-import { apiFetch, formatNumber, type JournalTrade, type PortfolioSummary } from "@/lib/api";
+import { apiFetch, type JournalTrade, type PortfolioSummary } from "@/lib/api";
+import {
+  formatCoin,
+  formatCurrency,
+  formatPrice,
+  parsePair,
+  type NumericInputMode,
+} from "@/lib/format";
 
 export default function JournalPage() {
   const [trades, setTrades] = useState<JournalTrade[]>([]);
@@ -83,6 +91,9 @@ export default function JournalPage() {
     }
   };
 
+  const { base: formBase, quote: formQuote } = parsePair(symbol);
+  const priceInputMode: NumericInputMode = formQuote === "IDR" ? "IDR" : "USDT";
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -125,20 +136,38 @@ export default function JournalPage() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
             <div className="text-xs text-slate-400">Total Ekuitas (Real)</div>
-            <div className="text-base font-semibold text-white">
-              Rp {formatNumber(portfolio.total_equity_idr, 0)}
+            <div
+              className="text-base font-semibold text-white tabular-nums"
+              title={formatCurrency(portfolio.total_equity_idr, "IDR")}
+            >
+              {formatCurrency(portfolio.total_equity_idr, "IDR", {
+                compact: true,
+                trimZeros: true,
+              })}
             </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
             <div className="text-xs text-slate-400">Kas Tersedia</div>
-            <div className="text-base font-semibold text-slate-200">
-              Rp {formatNumber(portfolio.cash_idr, 0)}
+            <div
+              className="text-base font-semibold text-slate-200 tabular-nums"
+              title={formatCurrency(portfolio.cash_idr, "IDR")}
+            >
+              {formatCurrency(portfolio.cash_idr, "IDR", {
+                compact: true,
+                trimZeros: true,
+              })}
             </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
             <div className="text-xs text-slate-400">Peak Ekuitas</div>
-            <div className="text-base font-semibold text-slate-200">
-              Rp {formatNumber(portfolio.peak_equity_idr, 0)}
+            <div
+              className="text-base font-semibold text-slate-200 tabular-nums"
+              title={formatCurrency(portfolio.peak_equity_idr, "IDR")}
+            >
+              {formatCurrency(portfolio.peak_equity_idr, "IDR", {
+                compact: true,
+                trimZeros: true,
+              })}
             </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
@@ -176,39 +205,39 @@ export default function JournalPage() {
             required
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
           />
-          <input
-            type="number"
-            step="any"
+          <FormattedNumberInput
+            mode={priceInputMode}
+            unit={formQuote}
             placeholder="Harga Entry"
             value={entryPrice}
-            onChange={(e) => setEntryPrice(e.target.value)}
+            onChange={setEntryPrice}
             required
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+            ariaLabel="Harga Entry"
           />
-          <input
-            type="number"
-            step="any"
-            placeholder="Quantity"
+          <FormattedNumberInput
+            mode="COIN"
+            unit={formBase || "KOIN"}
+            placeholder="Jumlah Koin"
             value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
+            onChange={setQuantity}
             required
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+            ariaLabel="Jumlah Koin"
           />
-          <input
-            type="number"
-            step="any"
-            placeholder="Stop Loss (Invalidasi)"
+          <FormattedNumberInput
+            mode={priceInputMode}
+            unit={formQuote}
+            placeholder="Stop Loss"
             value={invalidationPrice}
-            onChange={(e) => setInvalidationPrice(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+            onChange={setInvalidationPrice}
+            ariaLabel="Stop Loss (Invalidasi)"
           />
-          <input
-            type="number"
-            step="any"
-            placeholder="Target Profit (TP)"
+          <FormattedNumberInput
+            mode={priceInputMode}
+            unit={formQuote}
+            placeholder="Target Profit"
             value={targetPrice}
-            onChange={(e) => setTargetPrice(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+            onChange={setTargetPrice}
+            ariaLabel="Target Profit (TP)"
           />
           <input
             type="number"
@@ -258,7 +287,10 @@ export default function JournalPage() {
           <tbody className="divide-y divide-slate-800/60">
             {trades.map((tr) => {
               const pnl = tr.status === "CLOSED" ? tr.realized_pnl : tr.unrealized_pnl;
-              return (
+              const { base: formBase, quote: formQuote } = parsePair(symbol);
+  const priceInputMode: NumericInputMode = formQuote === "IDR" ? "IDR" : "USDT";
+
+  return (
                 <tr key={tr.id}>
                   <td className="py-2.5 pr-3 text-slate-400">
                     #{tr.id}{" "}
@@ -271,26 +303,49 @@ export default function JournalPage() {
                   <td className="py-2.5 pr-3 font-medium text-white">
                     {tr.symbol} ({tr.exchange})
                   </td>
-                  <td className="py-2.5 pr-3">{formatNumber(tr.entry_price, 4)}</td>
-                  <td className="py-2.5 pr-3">{tr.quantity}</td>
+                  <td
+                    className="py-2.5 pr-3 tabular-nums"
+                    title={formatPrice(tr.entry_price, tr.symbol)}
+                  >
+                    {formatPrice(tr.entry_price, tr.symbol, { compact: true })}
+                  </td>
+                  <td className="py-2.5 pr-3 tabular-nums">
+                    {formatCoin(tr.quantity, tr.symbol)}
+                  </td>
                   <td className="py-2.5 pr-3">
                     {tr.signal_vs_exec_slippage_bps !== null
                       ? `${tr.signal_vs_exec_slippage_bps.toFixed(1)} bps`
                       : "-"}
                   </td>
-                  <td className="py-2.5 pr-3">
+                  <td
+                    className="py-2.5 pr-3 tabular-nums"
+                    title={
+                      tr.exit_price !== null
+                        ? formatPrice(tr.exit_price, tr.symbol)
+                        : tr.current_price !== null
+                        ? formatPrice(tr.current_price, tr.symbol)
+                        : undefined
+                    }
+                  >
                     {tr.exit_price !== null
-                      ? formatNumber(tr.exit_price, 4)
+                      ? formatPrice(tr.exit_price, tr.symbol, { compact: true })
                       : tr.current_price !== null
-                      ? `~${formatNumber(tr.current_price, 4)}`
+                      ? `~${formatPrice(tr.current_price, tr.symbol, { compact: true })}`
                       : "-"}
                   </td>
                   <td
-                    className={`py-2.5 pr-3 font-medium ${
+                    title={
+                      pnl !== null && pnl !== undefined
+                        ? formatPrice(pnl, tr.symbol, { signed: true })
+                        : undefined
+                    }
+                    className={`py-2.5 pr-3 font-medium tabular-nums ${
                       (pnl || 0) >= 0 ? "text-emerald-400" : "text-rose-400"
                     }`}
                   >
-                    {pnl !== null && pnl !== undefined ? formatNumber(pnl, 2) : "-"}
+                    {pnl !== null && pnl !== undefined
+                      ? formatPrice(pnl, tr.symbol, { compact: true, signed: true })
+                      : "-"}
                   </td>
                   <td className="py-2.5 pr-3">{tr.status}</td>
                   <td className="py-2.5">

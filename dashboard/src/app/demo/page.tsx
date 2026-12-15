@@ -12,11 +12,11 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { CandlestickChart } from "@/components/CandlestickChart";
+import { FormattedNumberInput } from "@/components/FormattedNumberInput";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { useMarketStream } from "@/hooks/useMarketStream";
 import {
   apiFetch,
-  formatNumber,
   type Asset,
   type CandlesResponse,
   type DemoOpenResponse,
@@ -24,6 +24,15 @@ import {
   type DemoSummary,
   type Signal,
 } from "@/lib/api";
+import {
+  formatCoin,
+  formatCurrency,
+  formatPercent,
+  formatPrice,
+  parsePair,
+  roundPriceForPreset,
+  type NumericInputMode,
+} from "@/lib/format";
 import { interpretRegime } from "@/lib/interpretations";
 
 function DemoTradingInner() {
@@ -118,16 +127,25 @@ function DemoTradingInner() {
 
   // Helper to pre-fill ticket from market price or signal
   const applyPresetFromPrice = useCallback(
-    (px: number, sl?: number, tp?: number, rPct = 0.75, equityIdr = 100_000_000) => {
+    (
+      px: number,
+      sl?: number,
+      tp?: number,
+      rPct = 0.75,
+      equityIdr = 100_000_000,
+      quoteOverride?: string
+    ) => {
       if (px <= 0) return;
-      const slVal = sl ?? Number((px * 0.975).toFixed(4));
-      const tpVal = tp ?? Number((px * 1.038).toFixed(4));
-      setEntryPrice(String(px));
+      const quote = (quoteOverride ?? activeAsset?.quote_asset ?? "IDR").toUpperCase();
+      const roundedPx = roundPriceForPreset(px, quote);
+      const slVal = roundPriceForPreset(sl ?? px * 0.975, quote);
+      const tpVal = roundPriceForPreset(tp ?? px * 1.038, quote);
+      setEntryPrice(String(roundedPx));
       setStopLoss(String(slVal));
       setTakeProfit(String(tpVal));
-      const isIdr = activeAsset?.quote_asset.toUpperCase() === "IDR";
+      const isIdr = quote === "IDR";
       const eqQuote = isIdr ? equityIdr : equityIdr / 16200;
-      const stopDist = Math.abs(px - slVal);
+      const stopDist = Math.abs(roundedPx - slVal);
       if (stopDist > 0) {
         const calcQty = (eqQuote * (rPct / 100)) / stopDist;
         setQuantity(calcQty.toFixed(6));
@@ -177,12 +195,13 @@ function DemoTradingInner() {
     );
     if (idx >= 0) setSelectedIdx(idx);
     setLinkedSignalId(targetSig.id);
-    setEntryPrice(String(targetSig.entry_price));
-    setStopLoss(String(targetSig.invalidation_price));
-    setTakeProfit(String(targetSig.target_price));
+    const { quote } = parsePair(targetSig.symbol);
+    setEntryPrice(String(roundPriceForPreset(targetSig.entry_price, quote)));
+    setStopLoss(String(roundPriceForPreset(targetSig.invalidation_price, quote)));
+    setTakeProfit(String(roundPriceForPreset(targetSig.target_price, quote)));
     setNotes(`Praktik sinyal #${targetSig.id} (${targetSig.strategy_slug})`);
     const eq = summary?.total_equity_idr ?? 100_000_000;
-    const isIdr = targetSig.symbol.endsWith("/IDR");
+    const isIdr = quote === "IDR";
     const eqQuote = isIdr ? eq : eq / 16200;
     const dist = Math.abs(targetSig.entry_price - targetSig.invalidation_price);
     if (dist > 0) {
@@ -282,10 +301,10 @@ function DemoTradingInner() {
       });
       setSummary(res.summary);
       setFeedback(
-        `Posisi Demo BUY ${res.trade.symbol} (${res.trade.quantity}) dibuka di ${formatNumber(
-          res.trade.entry_price,
-          4
-        )}!`
+        `Posisi Demo BUY ${res.trade.symbol} (${formatCoin(
+          res.trade.quantity,
+          res.trade.symbol
+        )}) dibuka di ${formatPrice(res.trade.entry_price, res.trade.symbol, { compact: true })}!`
       );
       setNotes("");
       setLinkedSignalId(null);
@@ -306,10 +325,14 @@ function DemoTradingInner() {
       );
       setSummary(res.summary);
       setFeedback(
-        `Posisi #${tradeId} ditutup di harga pasar ${formatNumber(
+        `Posisi #${tradeId} ditutup di harga pasar ${formatPrice(
           res.trade.exit_price,
-          4
-        )} (Net PnL: ${formatNumber(res.trade.realized_pnl, 2)}).`
+          res.trade.symbol,
+          { compact: true }
+        )} (Net PnL: ${formatPrice(res.trade.realized_pnl, res.trade.symbol, {
+          compact: true,
+          signed: true,
+        })}).`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menutup posisi.");
@@ -334,6 +357,16 @@ function DemoTradingInner() {
   }, [entryPrice, stopLoss, takeProfit, quantity, activeAsset]);
 
   const regimeInfo = candlesData ? interpretRegime(candlesData.regime) : null;
+  const activeQuote = activeAsset?.quote_asset.toUpperCase() || "IDR";
+  const activeBase =
+    activeAsset?.base_asset.toUpperCase() || parsePair(activeAsset?.symbol).base || "KOIN";
+  const priceInputMode: NumericInputMode = activeQuote === "IDR" ? "IDR" : "USDT";
+
+  const entryNum = Number(entryPrice) || 0;
+  const slNum = Number(stopLoss) || 0;
+  const tpNum = Number(takeProfit) || 0;
+  const slDiffPct = entryNum > 0 && slNum > 0 ? ((slNum - entryNum) / entryNum) * 100 : null;
+  const tpDiffPct = entryNum > 0 && tpNum > 0 ? ((tpNum - entryNum) / entryNum) * 100 : null;
 
   return (
     <div className="space-y-6">
@@ -413,10 +446,14 @@ function DemoTradingInner() {
               {simResult.auto_closed_trades
                 .map(
                   (t) =>
-                    `#${t.trade_id} ${t.symbol} (${t.reason} @ ${formatNumber(
+                    `#${t.trade_id} ${t.symbol} (${t.reason} @ ${formatPrice(
                       t.exit_price,
-                      4
-                    )}, Net ${formatNumber(t.realized_pnl, 2)})`
+                      t.symbol,
+                      { compact: true }
+                    )}, Net ${formatPrice(t.realized_pnl, t.symbol, {
+                      compact: true,
+                      signed: true,
+                    })})`
                 )
                 .join(" | ")}
             </div>
@@ -431,18 +468,34 @@ function DemoTradingInner() {
             <div className="text-[11px] text-slate-400">
               Ekuitas Virtual <InfoTooltip termKey="unrealized_pnl" />
             </div>
-            <div className="mt-1 text-base font-bold text-white">
-              Rp {formatNumber(summary.total_equity_idr, 0)}
+            <div
+              className="mt-1 text-base font-bold text-white tabular-nums"
+              title={formatCurrency(summary.total_equity_idr, "IDR")}
+            >
+              {formatCurrency(summary.total_equity_idr, "IDR", {
+                compact: true,
+                trimZeros: true,
+              })}
             </div>
-            <div className="text-[11px] text-slate-400">
-              Modal awal: Rp {formatNumber(summary.initial_capital_idr, 0)}
+            <div
+              className="text-[11px] text-slate-400 tabular-nums"
+              title={formatCurrency(summary.initial_capital_idr, "IDR")}
+            >
+              Modal awal:{" "}
+              {formatCurrency(summary.initial_capital_idr, "IDR", {
+                compact: true,
+                trimZeros: true,
+              })}
             </div>
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
             <div className="text-[11px] text-slate-400">Kas Tersedia</div>
-            <div className="mt-1 text-base font-bold text-slate-100">
-              Rp {formatNumber(summary.cash_idr, 0)}
+            <div
+              className="mt-1 text-base font-bold text-slate-100 tabular-nums"
+              title={formatCurrency(summary.cash_idr, "IDR")}
+            >
+              {formatCurrency(summary.cash_idr, "IDR", { compact: true, trimZeros: true })}
             </div>
             <div className="text-[11px] text-slate-400">
               Eksposur: {summary.open_exposure_pct.toFixed(1)}% ({summary.open_positions_count}/5)
@@ -454,15 +507,27 @@ function DemoTradingInner() {
               Unrealized PnL <InfoTooltip termKey="unrealized_pnl" />
             </div>
             <div
-              className={`mt-1 text-base font-bold ${
+              title={formatCurrency(summary.unrealized_pnl_idr, "IDR", { signed: true })}
+              className={`mt-1 text-base font-bold tabular-nums ${
                 summary.unrealized_pnl_idr >= 0 ? "text-emerald-400" : "text-rose-400"
               }`}
             >
-              {summary.unrealized_pnl_idr >= 0 ? "+" : ""}Rp{" "}
-              {formatNumber(summary.unrealized_pnl_idr, 0)}
+              {formatCurrency(summary.unrealized_pnl_idr, "IDR", {
+                compact: true,
+                signed: true,
+                trimZeros: true,
+              })}
             </div>
-            <div className="text-[11px] text-slate-400">
-              Realized: Rp {formatNumber(summary.realized_pnl_idr, 0)}
+            <div
+              className="text-[11px] text-slate-400 tabular-nums"
+              title={formatCurrency(summary.realized_pnl_idr, "IDR", { signed: true })}
+            >
+              Realized:{" "}
+              {formatCurrency(summary.realized_pnl_idr, "IDR", {
+                compact: true,
+                signed: true,
+                trimZeros: true,
+              })}
             </div>
           </div>
 
@@ -605,37 +670,56 @@ function DemoTradingInner() {
                       <tr key={tr.id}>
                         <td className="py-2.5 pr-3">
                           <div className="font-semibold text-white">{tr.symbol}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {tr.exchange.toUpperCase()} • Qty {tr.quantity}
+                          <div className="text-[10px] text-slate-400 tabular-nums">
+                            {tr.exchange.toUpperCase()} • {formatCoin(tr.quantity, tr.symbol)}
                           </div>
                         </td>
-                        <td className="py-2.5 pr-3">
-                          <div>{formatNumber(tr.entry_price, 4)}</div>
-                          <div className="text-[11px] text-sky-300">
-                            → {formatNumber(tr.current_price, 4)}
+                        <td className="py-2.5 pr-3 tabular-nums">
+                          <div title={formatPrice(tr.entry_price, tr.symbol)}>
+                            {formatPrice(tr.entry_price, tr.symbol, { compact: true })}
+                          </div>
+                          <div
+                            className="text-[11px] text-sky-300"
+                            title={formatPrice(tr.current_price, tr.symbol)}
+                          >
+                            → {formatPrice(tr.current_price, tr.symbol, { compact: true })}
                           </div>
                         </td>
-                        <td className="py-2.5 pr-3 text-[11px]">
-                          <div className="text-rose-300">
-                            SL: {formatNumber(tr.invalidation_price, 4)} (
-                            {tr.distance_to_sl_pct ?? "-"}%)
+                        <td className="py-2.5 pr-3 text-[11px] tabular-nums">
+                          <div
+                            className="text-rose-300"
+                            title={formatPrice(tr.invalidation_price, tr.symbol)}
+                          >
+                            SL: {formatPrice(tr.invalidation_price, tr.symbol, { compact: true })} (
+                            {tr.distance_to_sl_pct !== null && tr.distance_to_sl_pct !== undefined
+                              ? `-${Math.abs(tr.distance_to_sl_pct).toFixed(2)}%`
+                              : "-"}
+                            )
                           </div>
-                          <div className="text-emerald-300">
-                            TP: {formatNumber(tr.target_price, 4)} (+
-                            {tr.distance_to_tp_pct ?? "-"}%)
+                          <div
+                            className="text-emerald-300"
+                            title={formatPrice(tr.target_price, tr.symbol)}
+                          >
+                            TP: {formatPrice(tr.target_price, tr.symbol, { compact: true })} (
+                            {tr.distance_to_tp_pct !== null && tr.distance_to_tp_pct !== undefined
+                              ? `+${Math.abs(tr.distance_to_tp_pct).toFixed(2)}%`
+                              : "-"}
+                            )
                           </div>
                         </td>
                         <td
-                          className={`py-2.5 pr-3 font-semibold ${
+                          className={`py-2.5 pr-3 font-semibold tabular-nums ${
                             (tr.unrealized_pnl || 0) >= 0 ? "text-emerald-400" : "text-rose-400"
                           }`}
                         >
-                          <div>
-                            {(tr.unrealized_pnl || 0) >= 0 ? "+" : ""}
-                            {formatNumber(tr.unrealized_pnl, 2)}
+                          <div title={formatPrice(tr.unrealized_pnl, tr.symbol, { signed: true })}>
+                            {formatPrice(tr.unrealized_pnl, tr.symbol, {
+                              compact: true,
+                              signed: true,
+                            })}
                           </div>
                           <div className="text-[10px]">
-                            ({(tr.unrealized_pnl_pct || 0).toFixed(2)}%)
+                            ({formatPercent(tr.unrealized_pnl_pct ?? 0, { signed: true })})
                           </div>
                         </td>
                         <td className="py-2.5 pr-3">
@@ -706,59 +790,89 @@ function DemoTradingInner() {
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
-                Harga Entry <InfoTooltip termKey="entry_price" />
-              </label>
-              <input
-                type="number"
-                step="any"
+              <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                <span>
+                  Harga Entry <InfoTooltip termKey="entry_price" />
+                </span>
+                {entryNum > 0 && (
+                  <span className="text-slate-300 font-medium tabular-nums">
+                    {formatCurrency(entryNum, activeQuote, { compact: true })}
+                  </span>
+                )}
+              </div>
+              <FormattedNumberInput
+                mode={priceInputMode}
+                unit={activeQuote}
                 value={entryPrice}
-                onChange={(e) => setEntryPrice(e.target.value)}
+                onChange={setEntryPrice}
                 required
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                ariaLabel="Harga Entry"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] text-rose-300 mb-1">
-                  Stop Loss / Invalidasi <InfoTooltip termKey="invalidation_sl" />
-                </label>
-                <input
-                  type="number"
-                  step="any"
+                <div className="flex items-center justify-between gap-1 text-[11px] text-rose-300 mb-1">
+                  <span>
+                    Stop Loss <InfoTooltip termKey="invalidation_sl" />
+                  </span>
+                  {slNum > 0 && (
+                    <span className="text-[10px] text-rose-200/80 tabular-nums">
+                      {formatCurrency(slNum, activeQuote, { compact: true })}
+                      {slDiffPct !== null ? ` (${formatPercent(slDiffPct, { signed: true })})` : ""}
+                    </span>
+                  )}
+                </div>
+                <FormattedNumberInput
+                  mode={priceInputMode}
+                  unit={activeQuote}
                   value={stopLoss}
-                  onChange={(e) => setStopLoss(e.target.value)}
+                  onChange={setStopLoss}
                   required
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  ariaLabel="Stop Loss / Invalidasi"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-emerald-300 mb-1">
-                  Target Profit (TP) <InfoTooltip termKey="target_tp" align="right" />
-                </label>
-                <input
-                  type="number"
-                  step="any"
+                <div className="flex items-center justify-between gap-1 text-[11px] text-emerald-300 mb-1">
+                  <span>
+                    Target Profit <InfoTooltip termKey="target_tp" align="right" />
+                  </span>
+                  {tpNum > 0 && (
+                    <span className="text-[10px] text-emerald-200/80 tabular-nums">
+                      {formatCurrency(tpNum, activeQuote, { compact: true })}
+                      {tpDiffPct !== null ? ` (${formatPercent(tpDiffPct, { signed: true })})` : ""}
+                    </span>
+                  )}
+                </div>
+                <FormattedNumberInput
+                  mode={priceInputMode}
+                  unit={activeQuote}
                   value={takeProfit}
-                  onChange={(e) => setTakeProfit(e.target.value)}
+                  onChange={setTakeProfit}
                   required
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  ariaLabel="Target Profit (TP)"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
-                Jumlah Koin (Quantity) — otomatis dihitung dari risiko {riskPct}%
-              </label>
-              <input
-                type="number"
-                step="any"
+              <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                <span>
+                  Jumlah Koin ({activeBase}) — risiko {riskPct}%
+                </span>
+                {Number(quantity) > 0 && (
+                  <span className="text-slate-300 font-medium tabular-nums">
+                    {formatCoin(Number(quantity), activeBase)}
+                  </span>
+                )}
+              </div>
+              <FormattedNumberInput
+                mode="COIN"
+                unit={activeBase}
                 value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
+                onChange={setQuantity}
                 required
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                ariaLabel="Jumlah Koin (Quantity)"
               />
             </div>
 
@@ -776,22 +890,33 @@ function DemoTradingInner() {
             <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-3 text-[11px] space-y-1.5">
               <div className="flex justify-between">
                 <span className="text-slate-400">Nilai Posisi:</span>
-                <span className="font-medium text-white">
-                  {formatNumber(preview.notional, 2)} {activeAsset?.quote_asset ?? ""}
+                <span
+                  className="font-medium text-white tabular-nums"
+                  title={formatCurrency(preview.notional, activeQuote)}
+                >
+                  {formatCurrency(preview.notional, activeQuote, {
+                    compact: true,
+                    trimZeros: true,
+                  })}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">
                   Est. Fee + Pajak <InfoTooltip termKey="fee_tax_id" />:
                 </span>
-                <span className="text-slate-300">{formatNumber(preview.estCost, 2)}</span>
+                <span
+                  className="text-slate-300 tabular-nums"
+                  title={formatCurrency(preview.estCost, activeQuote)}
+                >
+                  {formatCurrency(preview.estCost, activeQuote, { compact: true })}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">
                   Risk : Reward <InfoTooltip termKey="risk_reward" />:
                 </span>
                 <span
-                  className={`font-semibold ${
+                  className={`font-semibold tabular-nums ${
                     preview.rr >= 1.5 ? "text-emerald-400" : "text-amber-300"
                   }`}
                 >
@@ -800,9 +925,20 @@ function DemoTradingInner() {
               </div>
               <div className="border-t border-slate-800 pt-1.5 text-slate-300 leading-relaxed">
                 Jika menyentuh Stop Loss, rugi maksimal Anda sekitar{" "}
-                <strong className="text-rose-300">{formatNumber(preview.maxLoss, 2)}</strong>. Jika
-                mencapai TP, estimasi untung bersih{" "}
-                <strong className="text-emerald-300">{formatNumber(preview.maxProfit, 2)}</strong>.
+                <strong
+                  className="text-rose-300 tabular-nums"
+                  title={formatCurrency(preview.maxLoss, activeQuote)}
+                >
+                  {formatCurrency(preview.maxLoss, activeQuote, { compact: true })}
+                </strong>
+                . Jika mencapai TP, estimasi untung bersih{" "}
+                <strong
+                  className="text-emerald-300 tabular-nums"
+                  title={formatCurrency(preview.maxProfit, activeQuote)}
+                >
+                  {formatCurrency(preview.maxProfit, activeQuote, { compact: true })}
+                </strong>
+                .
               </div>
             </div>
 
@@ -836,9 +972,10 @@ function DemoTradingInner() {
                     </span>
                     <span className="text-[10px] text-emerald-300">{s.strategy_slug}</span>
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    Entry {formatNumber(s.entry_price, 4)} • SL{" "}
-                    {formatNumber(s.invalidation_price, 4)} • TP {formatNumber(s.target_price, 4)}
+                  <div className="text-[11px] text-slate-400 tabular-nums">
+                    Entry {formatPrice(s.entry_price, s.symbol, { compact: true })} • SL{" "}
+                    {formatPrice(s.invalidation_price, s.symbol, { compact: true })} • TP{" "}
+                    {formatPrice(s.target_price, s.symbol, { compact: true })}
                   </div>
                   <button
                     type="button"
@@ -853,7 +990,8 @@ function DemoTradingInner() {
                         s.invalidation_price,
                         s.target_price,
                         riskPct,
-                        summary?.total_equity_idr ?? 100_000_000
+                        summary?.total_equity_idr ?? 100_000_000,
+                        parsePair(s.symbol).quote
                       );
                       setNotes(`Praktik sinyal #${s.id} (${s.strategy_slug})`);
                     }}
@@ -892,17 +1030,30 @@ function DemoTradingInner() {
                     <td className="py-2 pr-3 font-medium text-white">
                       {tr.symbol} ({tr.exchange})
                     </td>
-                    <td className="py-2 pr-3">
-                      {formatNumber(tr.entry_price, 4)} → {formatNumber(tr.exit_price, 4)}
-                    </td>
-                    <td className="py-2 pr-3">{tr.quantity}</td>
                     <td
-                      className={`py-2 pr-3 font-semibold ${
+                      className="py-2 pr-3 tabular-nums"
+                      title={`${formatPrice(tr.entry_price, tr.symbol)} → ${formatPrice(
+                        tr.exit_price,
+                        tr.symbol
+                      )}`}
+                    >
+                      {formatPrice(tr.entry_price, tr.symbol, { compact: true })} →{" "}
+                      {formatPrice(tr.exit_price, tr.symbol, { compact: true })}
+                    </td>
+                    <td className="py-2 pr-3 tabular-nums">
+                      {formatCoin(tr.quantity, tr.symbol)}
+                    </td>
+                    <td
+                      title={formatPrice(tr.realized_pnl, tr.symbol, { signed: true })}
+                      className={`py-2 pr-3 font-semibold tabular-nums ${
                         (tr.realized_pnl || 0) >= 0 ? "text-emerald-400" : "text-rose-400"
                       }`}
                     >
-                      {(tr.realized_pnl || 0) >= 0 ? "+" : ""}
-                      {formatNumber(tr.realized_pnl, 2)} ({(tr.realized_pnl_pct || 0).toFixed(2)}%)
+                      {formatPrice(tr.realized_pnl, tr.symbol, {
+                        compact: true,
+                        signed: true,
+                      })}{" "}
+                      ({formatPercent(tr.realized_pnl_pct ?? 0, { signed: true })})
                     </td>
                     <td className="py-2 pr-3">
                       {tr.r_multiple !== null ? `${tr.r_multiple.toFixed(2)}R` : "-"}

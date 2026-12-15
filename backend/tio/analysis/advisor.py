@@ -16,7 +16,7 @@ from tio.collector.live import LiveMarketService
 from tio.config import AppConfig, load_app_config
 from tio.db.models import Asset, NewsItem
 from tio.journal.service import JournalService
-from tio.research.llm import LLMClient, RealtimeLLMExplanation
+from tio.research.llm import LLMClient, RealtimeLLMExplanation, _fmt_coin, _fmt_price
 from tio.risk.advisor import RiskAdvisor
 from tio.strategies.engine import get_builtin_strategies
 
@@ -342,8 +342,8 @@ class RealtimeAdvisorService:
             waiting_conditions.append("Menunggu volatilitas pasar mereda dari mode RISK_OFF.")
         elif regime_info.regime == "TRENDING_DOWN" or ma200_locked:
             waiting_conditions.append(
-                f"Harga ({current_price:,.2f}) masih di bawah MA 200 ({ma200_price:,.2f}) — "
-                "kunci anti-FOMO aktif, tunggu tembus & close di atas MA 200."
+                f"Harga ({_fmt_price(current_price, symbol)}) masih di bawah MA 200 "
+                f"({_fmt_price(ma200_price, symbol)}) — kunci anti-FOMO aktif, tunggu tembus & close di atas MA 200."
                 if ma200_price
                 else "Harga masih di bawah tren utama; tunggu pembalikan naik."
             )
@@ -355,7 +355,8 @@ class RealtimeAdvisorService:
             else:
                 dh = snap.get("donchian_high_20")
                 waiting_conditions.append(
-                    f"Menunggu candle close menembus breakout Donchian 20 ({dh}) atau crossover EMA 20/50."
+                    f"Menunggu candle close menembus breakout Donchian 20 ({_fmt_price(dh, symbol)}) "
+                    f"atau crossover EMA 20/50."
                 )
         if vol_z < 0.5:
             waiting_conditions.append(
@@ -464,9 +465,9 @@ class RealtimeAdvisorService:
                 "recommended_mode": "DEMO_OR_MANUAL" if verdict == "BUY_SETUP" else "DEMO_FIRST",
                 "checklist": [
                     f"Skor kesiapan >= 75 dan tidak terkunci MA 200 (saat ini {readiness_score}/100)",
-                    f"Ukuran posisi sesuai risiko {advice.risk_per_trade_pct}% ({advice.suggested_quantity} unit)",
-                    f"Stop Loss wajib disiapkan di {round(inv_px, 6)} (-{advice.stop_distance_pct}%)",
-                    f"Target di atas harga break-even ({break_even_price}, biaya +{round_trip_cost_pct}%)",
+                    f"Ukuran posisi sesuai risiko {advice.risk_per_trade_pct}% ({_fmt_coin(advice.suggested_quantity, symbol)})",
+                    f"Stop Loss wajib disiapkan di {_fmt_price(inv_px, symbol)} (-{advice.stop_distance_pct}%)",
+                    f"Target di atas harga break-even ({_fmt_price(break_even_price, symbol)}, biaya +{round_trip_cost_pct}%)",
                 ],
             },
         }

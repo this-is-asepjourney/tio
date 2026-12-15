@@ -21,11 +21,11 @@ import {
 import { InfoTooltip } from "@/components/InfoTooltip";
 import {
   apiFetch,
-  formatNumber,
   type AdvisorAskResponse,
   type DemoOpenResponse,
   type RealtimeAnalysisResponse,
 } from "@/lib/api";
+import { formatCoin, formatCurrency, formatPrice } from "@/lib/format";
 
 interface Props {
   analysis: RealtimeAnalysisResponse | null;
@@ -116,9 +116,13 @@ export function RealtimeAdvisorPanel({
   const quoteAsset = analysis.symbol.split("/")[1] || "IDR";
   const checklist = stages?.stage_3_execution.checklist || [
     `Skor kesiapan >= 75 (saat ini ${readiness_score}/100)`,
-    `Ukuran posisi sesuai risiko ${riskPct}% (${liveSizing.qty} unit)`,
-    `Stop Loss wajib di ${trade_plan.invalidation_price}`,
-    `Target di atas Break-Even (${trade_plan.break_even_price ?? trade_plan.entry_price})`,
+    `Ukuran posisi sesuai risiko ${riskPct}% (${formatCoin(liveSizing.qty, analysis.symbol)})`,
+    `Stop Loss wajib di ${formatPrice(trade_plan.invalidation_price, analysis.symbol, { compact: true })}`,
+    `Target di atas Break-Even (${formatPrice(
+      trade_plan.break_even_price ?? trade_plan.entry_price,
+      analysis.symbol,
+      { compact: true }
+    )})`,
   ];
 
   const verdictStyle =
@@ -133,14 +137,34 @@ export function RealtimeAdvisorPanel({
       `CHECKLIST EKSEKUSI MANUAL AGENT TIO — ${analysis.symbol} (${analysis.exchange.toUpperCase()} ${analysis.timeframe})`,
       `1. FILTER KONDISI: ${action_label} | Skor ${readiness_score}/100 | Regime ${analysis.regime}`,
       `2. RENCANA (${trade_plan.strategy_recommended}):`,
-      `   • Entry Referensi: ${trade_plan.entry_price} (Zona: ${trade_plan.entry_zone_low} - ${trade_plan.entry_zone_high})`,
-      `   • Stop Loss (Invalidasi): ${trade_plan.invalidation_price} (-${trade_plan.stop_distance_pct}%)`,
-      `   • Break-Even (setelah fee+pajak ${trade_plan.round_trip_cost_pct ?? 1.02}%): ${trade_plan.break_even_price ?? "-"}`,
-      `   • Target TP 1: ${trade_plan.target_price_1} (+${trade_plan.target_1_pct}%) | TP 2: ${trade_plan.target_price_2}`,
+      `   • Entry Referensi: ${formatPrice(trade_plan.entry_price, analysis.symbol)} (Zona: ${formatPrice(
+        trade_plan.entry_zone_low,
+        analysis.symbol
+      )} - ${formatPrice(trade_plan.entry_zone_high, analysis.symbol)})`,
+      `   • Stop Loss (Invalidasi): ${formatPrice(
+        trade_plan.invalidation_price,
+        analysis.symbol
+      )} (-${trade_plan.stop_distance_pct}%)`,
+      `   • Break-Even (setelah fee+pajak ${trade_plan.round_trip_cost_pct ?? 1.02}%): ${formatPrice(
+        trade_plan.break_even_price,
+        analysis.symbol
+      )}`,
+      `   • Target TP 1: ${formatPrice(trade_plan.target_price_1, analysis.symbol)} (+${
+        trade_plan.target_1_pct
+      }%) | TP 2: ${formatPrice(trade_plan.target_price_2, analysis.symbol)}`,
       `   • Risk:Reward: 1 : ${trade_plan.risk_reward_ratio}`,
-      `3. UKURAN POSISI (${riskPct}% risiko): ${liveSizing.qty} koin (~${liveSizing.notional} ${quoteAsset})`,
-      `   • Maks Risiko (1R): ${liveSizing.maxLoss} ${quoteAsset}`,
-      `Catatan: Eksekusi dilakukan manual di aplikasi ${analysis.exchange.toUpperCase()}.`,
+      `3. UKURAN POSISI (${riskPct}% risiko): ${formatCoin(
+        liveSizing.qty,
+        analysis.symbol
+      )} (~${formatCurrency(liveSizing.notional, quoteAsset, {
+        compact: true,
+        trimZeros: true,
+      })})`,
+      `   • Maks Risiko (1R): ${formatCurrency(liveSizing.maxLoss, quoteAsset, {
+        compact: true,
+        trimZeros: true,
+      })}`,
+      `Catatan: Eksekusi dilakukan manual oleh pengguna di aplikasi ${analysis.exchange.toUpperCase()}.`,
     ].join("\n");
     try {
       await navigator.clipboard.writeText(text);
@@ -170,7 +194,10 @@ export function RealtimeAdvisorPanel({
         }),
       });
       setActionNotice(
-        `Berhasil membuka posisi Demo #${res.trade.id} (${res.trade.symbol}, Qty ${res.trade.quantity})! Cek detail di menu Demo Trading.`
+        `Berhasil membuka posisi Demo #${res.trade.id} (${res.trade.symbol}, Qty ${formatCoin(
+          res.trade.quantity,
+          res.trade.symbol
+        )})! Cek detail di menu Demo Trading.`
       );
       onActionDone?.();
     } catch (e) {
@@ -383,8 +410,13 @@ export function RealtimeAdvisorPanel({
           {/* Interactive Risk & Capital Controls */}
           <div className="grid gap-2.5 sm:grid-cols-2 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 text-xs">
             <div>
-              <label className="block text-[10px] text-slate-400 mb-1">
-                Modal Referensi (IDR) <InfoTooltip termKey="position_sizing" />
+              <label className="flex items-center justify-between text-[10px] text-slate-400 mb-1">
+                <span>
+                  Modal Referensi (IDR) <InfoTooltip termKey="position_sizing" />
+                </span>
+                <span className="text-slate-300 font-medium tabular-nums">
+                  {formatCurrency(customEquityIdr, "IDR", { compact: true, trimZeros: true })}
+                </span>
               </label>
               <input
                 type="number"
@@ -420,12 +452,21 @@ export function RealtimeAdvisorPanel({
               <div className="text-slate-400">
                 Entry Referensi <InfoTooltip termKey="entry_price" />
               </div>
-              <div className="mt-0.5 text-sm font-bold text-sky-300">
-                {formatNumber(trade_plan.entry_price, 4)}
+              <div
+                className="mt-0.5 text-sm font-bold text-sky-300 tabular-nums"
+                title={formatPrice(trade_plan.entry_price, analysis.symbol)}
+              >
+                {formatPrice(trade_plan.entry_price, analysis.symbol, { compact: true })}
               </div>
-              <div className="text-[10px] text-slate-400">
-                Zona: {formatNumber(trade_plan.entry_zone_low, 2)} –{" "}
-                {formatNumber(trade_plan.entry_zone_high, 2)}
+              <div
+                className="text-[10px] text-slate-400 tabular-nums"
+                title={`${formatPrice(trade_plan.entry_zone_low, analysis.symbol)} – ${formatPrice(
+                  trade_plan.entry_zone_high,
+                  analysis.symbol
+                )}`}
+              >
+                Zona: {formatPrice(trade_plan.entry_zone_low, analysis.symbol, { compact: true })} –{" "}
+                {formatPrice(trade_plan.entry_zone_high, analysis.symbol, { compact: true })}
               </div>
             </div>
 
@@ -433,8 +474,11 @@ export function RealtimeAdvisorPanel({
               <div className="text-rose-300">
                 Stop Loss (2x ATR) <InfoTooltip termKey="invalidation_sl" />
               </div>
-              <div className="mt-0.5 text-sm font-bold text-rose-300">
-                {formatNumber(trade_plan.invalidation_price, 4)}
+              <div
+                className="mt-0.5 text-sm font-bold text-rose-300 tabular-nums"
+                title={formatPrice(trade_plan.invalidation_price, analysis.symbol)}
+              >
+                {formatPrice(trade_plan.invalidation_price, analysis.symbol, { compact: true })}
               </div>
               <div className="text-[10px] text-rose-200/80">
                 Jarak risiko: -{trade_plan.stop_distance_pct}%
@@ -445,19 +489,37 @@ export function RealtimeAdvisorPanel({
               <div className="text-emerald-300">
                 Target TP 1 / TP 2 <InfoTooltip termKey="target_tp" align="right" />
               </div>
-              <div className="mt-0.5 text-sm font-bold text-emerald-300">
-                {formatNumber(trade_plan.target_price_1, 4)}
+              <div
+                className="mt-0.5 text-sm font-bold text-emerald-300 tabular-nums"
+                title={formatPrice(trade_plan.target_price_1, analysis.symbol)}
+              >
+                {formatPrice(trade_plan.target_price_1, analysis.symbol, { compact: true })}
               </div>
-              <div className="text-[10px] text-emerald-200/80">
-                +{trade_plan.target_1_pct}% • TP2: {formatNumber(trade_plan.target_price_2, 2)}
+              <div
+                className="text-[10px] text-emerald-200/80 tabular-nums"
+                title={formatPrice(trade_plan.target_price_2, analysis.symbol)}
+              >
+                +{trade_plan.target_1_pct}% • TP2:{" "}
+                {formatPrice(trade_plan.target_price_2, analysis.symbol, { compact: true })}
               </div>
             </div>
 
             <div className="rounded-lg border border-slate-800/80 bg-slate-900/70 p-2.5">
-              <div className="text-slate-400">Saran Quantity ({riskPct}%)</div>
-              <div className="mt-0.5 text-sm font-semibold text-white">{liveSizing.qty} koin</div>
-              <div className="text-[10px] text-slate-400">
-                Order: {formatNumber(liveSizing.notional, 2)} {quoteAsset}
+              <div className="text-slate-400">
+                Saran Ukuran ({riskPct}%) <InfoTooltip termKey="position_sizing" />
+              </div>
+              <div className="mt-0.5 text-sm font-semibold text-white tabular-nums">
+                {formatCoin(liveSizing.qty, analysis.symbol)}
+              </div>
+              <div
+                className="text-[10px] text-slate-400 tabular-nums"
+                title={formatCurrency(liveSizing.notional, quoteAsset)}
+              >
+                Nilai:{" "}
+                {formatCurrency(liveSizing.notional, quoteAsset, {
+                  compact: true,
+                  trimZeros: true,
+                })}
               </div>
             </div>
 
@@ -465,10 +527,13 @@ export function RealtimeAdvisorPanel({
               <div className="text-slate-400">
                 Break-Even (Net) <InfoTooltip termKey="fee_tax_id" />
               </div>
-              <div className="mt-0.5 text-sm font-semibold text-amber-300">
-                {formatNumber(trade_plan.break_even_price, 4)}
+              <div
+                className="mt-0.5 text-sm font-semibold text-amber-300 tabular-nums"
+                title={formatPrice(trade_plan.break_even_price, analysis.symbol)}
+              >
+                {formatPrice(trade_plan.break_even_price, analysis.symbol, { compact: true })}
               </div>
-              <div className="text-[10px] text-slate-400">
+              <div className="text-[10px] text-slate-400 tabular-nums">
                 Biaya bolak-balik: +{trade_plan.round_trip_cost_pct ?? 1.02}%
               </div>
             </div>
@@ -477,11 +542,20 @@ export function RealtimeAdvisorPanel({
               <div className="text-slate-400">
                 R:R & Maks Rugi (1R) <InfoTooltip termKey="risk_reward" align="right" />
               </div>
-              <div className="mt-0.5 text-sm font-semibold text-white">
+              <div className="mt-0.5 text-sm font-semibold text-white tabular-nums">
                 1 : {trade_plan.risk_reward_ratio.toFixed(2)}
               </div>
-              <div className="text-[10px] text-rose-300">
-                Maks rugi: {formatNumber(liveSizing.maxLoss, 2)} {quoteAsset}
+              <div
+                className="text-[10px] text-rose-300 tabular-nums"
+                title={`Maks rugi: ${formatCurrency(
+                  liveSizing.maxLoss,
+                  quoteAsset
+                )} | Fee+pajak/sisi: ${formatCurrency(liveSizing.estFeeTax, quoteAsset)}`}
+              >
+                Maks rugi:{" "}
+                {formatCurrency(liveSizing.maxLoss, quoteAsset, { compact: true, trimZeros: true })}{" "}
+                • Fee:{" "}
+                {formatCurrency(liveSizing.estFeeTax, quoteAsset, { compact: true, trimZeros: true })}
               </div>
             </div>
           </div>

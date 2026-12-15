@@ -26,6 +26,99 @@ def _clean_json_text(raw: str) -> str:
     return text
 
 
+def _id_grouped(value: float, decimals: int = 0) -> str:
+    """Formats a positive float using Indonesian grouping ('.' thousands, ',' decimal)."""
+    formatted = f"{value:,.{decimals}f}"
+    # Swap US ',' / '.' to ID '.' / ','
+    return formatted.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _fmt_price(val: Any, symbol: str = "", *, compact: bool = True) -> str:
+    """Formats a price according to IDR (Rp jt/rb/M/T) or USDT/USD trading conventions."""
+    if val is None:
+        return "-"
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return str(val)
+
+    quote = symbol.split("/")[1].strip().upper() if "/" in symbol else "IDR"
+    sign = "-" if num < 0 else ""
+    abs_val = abs(num)
+
+    if quote == "IDR":
+        if compact:
+            if abs_val >= 1e12:
+                return f"{sign}Rp {_id_grouped(abs_val / 1e12, 2)} T"
+            if abs_val >= 1e9:
+                return f"{sign}Rp {_id_grouped(abs_val / 1e9, 2)} M"
+            if abs_val >= 1e6:
+                return f"{sign}Rp {_id_grouped(abs_val / 1e6, 2)} jt"
+            if abs_val >= 100_000:
+                scaled = round(abs_val / 1e3, 1)
+                dec = 0 if scaled.is_integer() else 1
+                return f"{sign}Rp {_id_grouped(scaled, dec)} rb"
+        if abs_val >= 1_000:
+            return f"{sign}Rp {_id_grouped(abs_val, 0)}"
+        if abs_val >= 1:
+            return f"{sign}Rp {_id_grouped(abs_val, 2)}"
+        return f"{sign}Rp {_id_grouped(abs_val, 4)}"
+
+    if compact:
+        if abs_val >= 1e9:
+            body = f"{abs_val / 1e9:,.2f}B"
+        elif abs_val >= 1e6:
+            body = f"{abs_val / 1e6:,.2f}M"
+        elif abs_val >= 100_000:
+            body = f"{abs_val / 1e3:,.2f}K"
+        elif abs_val >= 10:
+            body = f"{abs_val:,.2f}"
+        elif abs_val >= 1:
+            body = f"{abs_val:,.4f}".rstrip("0").rstrip(".")
+        elif abs_val > 0:
+            body = f"{abs_val:,.6f}".rstrip("0").rstrip(".")
+        else:
+            body = "0.00"
+    else:
+        if abs_val >= 10:
+            body = f"{abs_val:,.2f}"
+        elif abs_val >= 1:
+            body = f"{abs_val:,.4f}".rstrip("0").rstrip(".")
+        else:
+            body = f"{abs_val:,.6f}".rstrip("0").rstrip(".")
+
+    if quote == "USD":
+        return f"{sign}${body}"
+    return f"{sign}{body} {quote}"
+
+
+def _fmt_coin(qty: Any, symbol: str = "") -> str:
+    """Formats coin quantity cleanly with its base ticker symbol (e.g. '0.046169 BTC')."""
+    if qty is None:
+        return "-"
+    try:
+        num = float(qty)
+    except (TypeError, ValueError):
+        return str(qty)
+
+    base = symbol.split("/")[0].strip().upper() if "/" in symbol else symbol.strip().upper()
+    abs_val = abs(num)
+    if abs_val >= 1_000:
+        body = f"{num:,.2f}"
+    elif abs_val >= 1:
+        body = f"{num:,.4f}"
+    elif abs_val >= 0.001:
+        body = f"{num:,.6f}"
+    elif abs_val > 0:
+        body = f"{num:,.8f}"
+    else:
+        body = "0"
+
+    if "." in body:
+        body = body.rstrip("0").rstrip(".")
+    return f"{body} {base}".strip() if base else body
+
+
 class NewsClassification(BaseModel):
     sector: str = Field(default="Macro/Crypto")
     sentiment: Literal["BULLISH", "BEARISH", "NEUTRAL"] = "NEUTRAL"
@@ -267,12 +360,15 @@ class LLMClient:
         portfolio = facts.get("portfolio", {})
 
         regime_parts = [
-            f"{a['symbol']} ({a['exchange']}): {a['regime']} (Close={a['close']}, RSI={a['rsi_14']})"
+            f"{a['symbol']} ({a['exchange']}): {a['regime']} "
+            f"(Close={_fmt_price(a.get('close'), str(a.get('symbol', '')))}, RSI={a.get('rsi_14')})"
             for a in assets[:5]
         ]
         signal_lines = [
-            f"[{s['exchange']}] {s['symbol']} {s['direction']} @ {s['entry_price']} "
-            f"(Invalidasi: {s['invalidation_price']}, Strategi: {s['strategy_slug']})"
+            f"[{s['exchange']}] {s['symbol']} {s['direction']} @ "
+            f"{_fmt_price(s.get('entry_price'), str(s.get('symbol', '')))} "
+            f"(Invalidasi: {_fmt_price(s.get('invalidation_price'), str(s.get('symbol', '')))}, "
+            f"Strategi: {s['strategy_slug']})"
             for s in signals[:5]
         ]
         sources = sorted({str(n.get("source", "")) for n in news if n.get("source")})
@@ -314,11 +410,15 @@ class LLMClient:
             "dan mengeksekusi order secara manual di Indodax/Tokocrypto.\n"
             "ATURAN KETAT:\n"
             "1. DILARANG mengarang, mengubah, atau menebak angka harga, indikator, kuantitas, "
-            "Stop Loss, atau Target. Gunakan HANYA angka dari JSON yang diberikan.\n"
-            "2. Keputusan kuantitatif `verdict` (BUY_SETUP / WATCH_WAIT / AVOID) berasal dari "
+            "Stop Loss, atau Target. Gunakan HANYA nilai dari JSON yang diberikan.\n"
+            "2. Format penulisan angka agar ringkas dan mudah dibaca trader: gunakan format "
+            "Rupiah standar (`Rp 866,37 jt` / `Rp 866.374.000` untuk pair IDR), format `USDT` "
+            "(`185.42 USDT` untuk pair USDT), dan sertakan ticker koin pada kuantitas "
+            "(misal `0.046169 BTC`).\n"
+            "3. Keputusan kuantitatif `verdict` (BUY_SETUP / WATCH_WAIT / AVOID) berasal dari "
             "mesin aturan kode — JANGAN bertentangan dengannya.\n"
-            "3. Jelaskan istilah teknis secara sederhana agar mudah dipahami pemula.\n"
-            "4. Keluarkan JSON valid dengan kunci tepat: ringkasan_eksekutif (str), "
+            "4. Jelaskan istilah teknis secara sederhana agar mudah dipahami pemula.\n"
+            "5. Keluarkan JSON valid dengan kunci tepat: ringkasan_eksekutif (str), "
             "kenapa_keputusan_ini (str), skenario_entry (str), skenario_batal_risiko (str), "
             "langkah_eksekusi_manual (list[str] berisi 3-4 langkah konkret)."
         )
@@ -363,10 +463,12 @@ class LLMClient:
         plan = facts.get("trade_plan", {})
         waiting = facts.get("waiting_conditions", [])
 
-        entry_px = plan.get("entry_price")
-        sl_px = plan.get("invalidation_price")
-        tp1_px = plan.get("target_price_1")
-        qty = plan.get("suggested_quantity")
+        entry_px = _fmt_price(plan.get("entry_price"), symbol)
+        zone_low = _fmt_price(plan.get("entry_zone_low"), symbol)
+        zone_high = _fmt_price(plan.get("entry_zone_high"), symbol)
+        sl_px = _fmt_price(plan.get("invalidation_price"), symbol)
+        tp1_px = _fmt_price(plan.get("target_price_1"), symbol)
+        qty = _fmt_coin(plan.get("suggested_quantity"), symbol)
         rr = plan.get("risk_reward_ratio")
         risk_pct = plan.get("risk_per_trade_pct", 0.75)
 
@@ -399,9 +501,8 @@ class LLMClient:
             )
 
         skenario_entry = (
-            f"Area entry referensi di {entry_px} (zona {plan.get('entry_zone_low')} – "
-            f"{plan.get('entry_zone_high')}), ukuran {qty} unit ({risk_pct}% risiko modal), "
-            f"target TP1 di {tp1_px}."
+            f"Area entry referensi di {entry_px} (zona {zone_low} – {zone_high}), "
+            f"ukuran {qty} ({risk_pct}% risiko modal), target TP1 di {tp1_px}."
         )
         skenario_batal = (
             f"Setup batal (Stop Loss) jika harga turun menembus {sl_px} "
@@ -410,7 +511,7 @@ class LLMClient:
         langkah = [
             f"Pastikan kondisi {symbol} di {exchange} sudah sesuai checklist (Skor {score}/100).",
             f"Uji dulu di halaman Demo Trading dengan Entry {entry_px}, SL {sl_px}, dan TP {tp1_px}.",
-            f"Jika eksekusi manual di {exchange}, pakai ukuran {qty} unit dan pasang pengingat SL di {sl_px}.",
+            f"Jika eksekusi manual di {exchange}, pakai ukuran {qty} dan pasang pengingat SL di {sl_px}.",
         ]
         return RealtimeLLMExplanation(
             ringkasan_eksekutif=ringkasan,
@@ -495,13 +596,13 @@ class LLMClient:
             ans = (
                 f"Untuk {symbol}, harga balik modal (Break-Even) setelah fee exchange dan pajak "
                 f"bolak-balik ({plan.get('round_trip_cost_pct', 1.02)}%) adalah "
-                f"{plan.get('break_even_price')}. Target TP 1 ada di {plan.get('target_price_1')} "
-                f"(+{plan.get('target_1_pct', 0)}%)."
+                f"{_fmt_price(plan.get('break_even_price'), symbol)}. Target TP 1 ada di "
+                f"{_fmt_price(plan.get('target_price_1'), symbol)} (+{plan.get('target_1_pct', 0)}%)."
             )
         elif "ma 200" in q_lower or "ma200" in q_lower or "ema" in q_lower:
             ans = (
-                f"Harga saat ini ({plan.get('current_price')}) berada pada jarak "
-                f"{plan.get('distance_to_ma200_pct')}% terhadap MA 200 ({plan.get('ma200_price')}). "
+                f"Harga saat ini ({_fmt_price(plan.get('current_price'), symbol)}) berada pada jarak "
+                f"{plan.get('distance_to_ma200_pct')}% terhadap MA 200 ({_fmt_price(plan.get('ma200_price'), symbol)}). "
                 f"Status kunci anti-FOMO MA 200: {'TERKUNCI' if plan.get('ma200_locked') else 'AMAN'}."
             )
         else:
@@ -511,15 +612,19 @@ class LLMClient:
                 + (
                     "Syarat yang ditunggu: " + "; ".join(waiting[:2])
                     if waiting
-                    else f"Entry referensi {plan.get('entry_price')}, SL {plan.get('invalidation_price')}, TP1 {plan.get('target_price_1')}."
+                    else (
+                        f"Entry referensi {_fmt_price(plan.get('entry_price'), symbol)}, "
+                        f"SL {_fmt_price(plan.get('invalidation_price'), symbol)}, "
+                        f"TP1 {_fmt_price(plan.get('target_price_1'), symbol)}."
+                    )
                 )
             )
         return {
             "answer": ans,
             "key_numbers_used": [
-                f"Entry: {plan.get('entry_price')}",
-                f"SL: {plan.get('invalidation_price')}",
-                f"Break-Even: {plan.get('break_even_price')}",
+                f"Entry: {_fmt_price(plan.get('entry_price'), symbol)}",
+                f"SL: {_fmt_price(plan.get('invalidation_price'), symbol)}",
+                f"Break-Even: {_fmt_price(plan.get('break_even_price'), symbol)}",
             ],
             "caution_note": "Mode ringkasan kode deterministik; keputusan & eksekusi tetap manual.",
             "used_llm": False,

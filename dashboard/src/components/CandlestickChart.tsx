@@ -17,12 +17,12 @@ import { Maximize2, Pause, Play, Radio } from "lucide-react";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import {
   TIMEFRAME_OPTIONS,
-  formatNumber,
   type CandlePoint,
   type LiveTicker,
   type MarketStreamTick,
   type Signal,
 } from "@/lib/api";
+import { formatChartPrice, formatPrice, parsePair } from "@/lib/format";
 import type { StreamStatus } from "@/hooks/useMarketStream";
 
 export interface TradePlanLines {
@@ -220,6 +220,29 @@ export function CandlestickChart({
     const nextKey = `${symbol}|${timeframe}`;
     const isSameContext = contextKeyRef.current === nextKey;
     const savedRange = isSameContext ? chart.timeScale().getVisibleLogicalRange() : null;
+
+    const { quote } = parsePair(symbol);
+    const latestClose = candles[candles.length - 1]?.close ?? 0;
+    const minMove =
+      quote === "IDR" && latestClose >= 1000 ? 1 : latestClose >= 10 ? 0.01 : 0.0001;
+    const chartPriceFormatter = (p: number) => formatChartPrice(p, symbol);
+    const customPriceFormat = {
+      type: "custom" as const,
+      minMove,
+      formatter: chartPriceFormatter,
+    };
+
+    chart.applyOptions({
+      localization: {
+        priceFormatter: chartPriceFormatter,
+      },
+    });
+    candleSeries.applyOptions({ priceFormat: customPriceFormat });
+    ema20SeriesRef.current?.applyOptions({ priceFormat: customPriceFormat });
+    ema50SeriesRef.current?.applyOptions({ priceFormat: customPriceFormat });
+    ma200SeriesRef.current?.applyOptions({ priceFormat: customPriceFormat });
+    bbUpperSeriesRef.current?.applyOptions({ priceFormat: customPriceFormat });
+    bbLowerSeriesRef.current?.applyOptions({ priceFormat: customPriceFormat });
 
     candleSeries.setData(
       candles.map((c) => ({
@@ -432,6 +455,9 @@ export function CandlestickChart({
   const activeSpread = liveTick?.ticker.spread_bps ?? liveTicker?.spread_bps ?? null;
   const activeUpdated = liveTick?.ticker.updated_at ?? liveTicker?.updated_at ?? null;
 
+  const compactActivePrice = formatPrice(activePrice, symbol, { compact: true });
+  const exactActivePrice = formatPrice(activePrice, symbol);
+
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-2.5">
       {/* Live Market Ticker Bar */}
@@ -441,38 +467,54 @@ export function CandlestickChart({
             <div className="text-[10px] uppercase tracking-wider text-slate-400">
               {symbol} • Harga Terkini
             </div>
-            <div
-              className={`text-lg font-bold transition-colors ${
-                priceFlash === "up"
-                  ? "text-emerald-300"
-                  : priceFlash === "down"
-                  ? "text-rose-300"
-                  : "text-white"
-              }`}
-            >
-              {formatNumber(activePrice, 4)}
+            <div className="flex items-baseline gap-2">
+              <span
+                title={exactActivePrice}
+                className={`text-lg font-bold tabular-nums transition-colors ${
+                  priceFlash === "up"
+                    ? "text-emerald-300"
+                    : priceFlash === "down"
+                    ? "text-rose-300"
+                    : "text-white"
+                }`}
+              >
+                {compactActivePrice}
+              </span>
+              {compactActivePrice !== exactActivePrice && (
+                <span className="text-[11px] font-normal text-slate-400 tabular-nums">
+                  ({exactActivePrice})
+                </span>
+              )}
             </div>
           </div>
           <div className="hidden sm:flex items-center gap-4 text-[11px]">
             {activeBid !== null && activeAsk !== null && (
               <div>
                 <div className="text-slate-400">Bid / Ask</div>
-                <div className="text-slate-200">
-                  {formatNumber(activeBid, 2)} / {formatNumber(activeAsk, 2)}
+                <div
+                  className="text-slate-200 tabular-nums"
+                  title={`${formatPrice(activeBid, symbol)} / ${formatPrice(activeAsk, symbol)}`}
+                >
+                  {formatPrice(activeBid, symbol, { compact: true })} /{" "}
+                  {formatPrice(activeAsk, symbol, { compact: true })}
                 </div>
               </div>
             )}
             {activeSpread !== null && (
               <div>
                 <div className="text-slate-400">Spread</div>
-                <div className="text-slate-200">{activeSpread.toFixed(1)} bps</div>
+                <div className="text-slate-200 tabular-nums">{activeSpread.toFixed(1)} bps</div>
               </div>
             )}
             {activeHigh !== null && activeLow !== null && (
               <div>
                 <div className="text-slate-400">Rentang 24j</div>
-                <div className="text-slate-200">
-                  {formatNumber(activeLow, 2)} – {formatNumber(activeHigh, 2)}
+                <div
+                  className="text-slate-200 tabular-nums"
+                  title={`${formatPrice(activeLow, symbol)} – ${formatPrice(activeHigh, symbol)}`}
+                >
+                  {formatPrice(activeLow, symbol, { compact: true })} –{" "}
+                  {formatPrice(activeHigh, symbol, { compact: true })}
                 </div>
               </div>
             )}

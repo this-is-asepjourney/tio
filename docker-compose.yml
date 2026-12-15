@@ -1,17 +1,40 @@
+name: tio
+
+x-logging: &default_logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   timescaledb:
     image: timescale/timescaledb:latest-pg16
     container_name: tio-timescaledb
     restart: unless-stopped
+    logging: *default_logging
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - tio_net
     environment:
       TZ: ${TZ:-Asia/Jakarta}
-      POSTGRES_USER: ${TIO_POSTGRES_USER:-fadb}
-      POSTGRES_PASSWORD: ${TIO_POSTGRES_PASSWORD:-wokeh123}
+      POSTGRES_USER: ${TIO_POSTGRES_USER:-tio}
+      POSTGRES_PASSWORD: ${TIO_POSTGRES_PASSWORD:-tio_local_pass}
       POSTGRES_DB: ${TIO_POSTGRES_DB:-tio_crypto}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=40
     volumes:
       - tio_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${TIO_POSTGRES_USER:-fadb} -d ${TIO_POSTGRES_DB:-tio_crypto}"]
+      test: ["CMD-SHELL", "pg_isready -U ${TIO_POSTGRES_USER:-tio} -d ${TIO_POSTGRES_DB:-tio_crypto}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -22,6 +45,11 @@ services:
       dockerfile: backend/Dockerfile
     container_name: tio-backend
     restart: unless-stopped
+    logging: *default_logging
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - tio_net
     depends_on:
       timescaledb:
         condition: service_healthy
@@ -30,11 +58,11 @@ services:
     environment:
       TZ: ${TZ:-Asia/Jakarta}
       TIO_TZ: ${TZ:-Asia/Jakarta}
-      TIO_DATABASE_URL: ${TIO_DOCKER_DATABASE_URL:-postgresql+psycopg://${TIO_POSTGRES_USER:-fadb}:${TIO_POSTGRES_PASSWORD:-wokeh123}@timescaledb:5432/${TIO_POSTGRES_DB:-tio_crypto}}
+      TIO_DATABASE_URL: ${TIO_DOCKER_DATABASE_URL:-postgresql+psycopg://${TIO_POSTGRES_USER:-tio}:${TIO_POSTGRES_PASSWORD:-tio_local_pass}@timescaledb:5432/${TIO_POSTGRES_DB:-tio_crypto}}
       TIO_CONFIG_PATH: /app/config/settings.yaml
       TIO_ENABLE_SCHEDULER: "false"
     ports:
-      - "${TIO_BIND_IP:-127.0.0.1}:${TIO_API_PORT:-8010}:8000"
+      - "${TIO_BIND_IP:-0.0.0.0}:${TIO_API_PORT:-8010}:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
       interval: 30s
@@ -49,19 +77,30 @@ services:
       dockerfile: backend/Dockerfile
     container_name: tio-worker
     restart: unless-stopped
+    logging: *default_logging
+    mem_limit: 512m
+    cpus: 0.75
+    networks:
+      - tio_net
     depends_on:
       timescaledb:
         condition: service_healthy
       backend:
-        condition: service_started
+        condition: service_healthy
     env_file:
       - .env
     environment:
       TZ: ${TZ:-Asia/Jakarta}
       TIO_TZ: ${TZ:-Asia/Jakarta}
-      TIO_DATABASE_URL: ${TIO_DOCKER_DATABASE_URL:-postgresql+psycopg://${TIO_POSTGRES_USER:-fadb}:${TIO_POSTGRES_PASSWORD:-wokeh123}@timescaledb:5432/${TIO_POSTGRES_DB:-tio_crypto}}
+      TIO_DATABASE_URL: ${TIO_DOCKER_DATABASE_URL:-postgresql+psycopg://${TIO_POSTGRES_USER:-tio}:${TIO_POSTGRES_PASSWORD:-tio_local_pass}@timescaledb:5432/${TIO_POSTGRES_DB:-tio_crypto}}
       TIO_CONFIG_PATH: /app/config/settings.yaml
       TIO_ENABLE_SCHEDULER: "true"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from sqlalchemy import text; from tio.db.session import SessionLocal; s = SessionLocal(); s.execute(text('SELECT 1')); s.close()"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     command: ["tio", "worker"]
 
   dashboard:
@@ -69,16 +108,35 @@ services:
       context: ./dashboard
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://100.78.113.53:8010}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-auto}
+        NEXT_PUBLIC_API_PORT: ${TIO_API_PORT:-8010}
     container_name: tio-dashboard
     restart: unless-stopped
+    logging: *default_logging
+    mem_limit: 384m
+    cpus: 0.75
+    networks:
+      - tio_net
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     environment:
       TZ: ${TZ:-Asia/Jakarta}
-      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://100.78.113.53:8010}
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-auto}
+      NEXT_PUBLIC_API_PORT: ${TIO_API_PORT:-8010}
     ports:
-      - "${TIO_BIND_IP:-127.0.0.1}:${TIO_WEB_PORT:-3010}:3000"
+      - "${TIO_BIND_IP:-0.0.0.0}:${TIO_WEB_PORT:-3010}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+networks:
+  tio_net:
+    name: tio_net
+    driver: bridge
 
 volumes:
   tio_pgdata:

@@ -1,5 +1,16 @@
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://127.0.0.1:8010";
+export function getApiBase(): string {
+  const configured = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/$/, "");
+  if (configured && configured.toLowerCase() !== "auto") {
+    return configured;
+  }
+  const apiPort = (process.env.NEXT_PUBLIC_API_PORT || "8010").trim();
+  if (typeof window !== "undefined" && window.location?.hostname) {
+    return `${window.location.protocol}//${window.location.hostname}:${apiPort}`;
+  }
+  return `http://127.0.0.1:${apiPort}`;
+}
+
+export const API_BASE = getApiBase();
 
 export interface Asset {
   id: number;
@@ -471,7 +482,7 @@ export interface AdvisorAskResponse {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${getApiBase()}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",

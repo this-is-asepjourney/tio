@@ -19,15 +19,19 @@ Implementasi sistem agent pendukung keputusan trading crypto pribadi untuk **Ind
 
 ---
 
-## Alokasi Port Homelab Mini PC (Bebas Bentrok)
-Konfigurasi default Agent Tio disesuaikan agar tidak bentrok dengan layanan homelab yang sudah berjalan (`PAP :8000`, `PSM :8001/:3005`, `Uptime Kuma :3001`, `MinIO :9000/:9002`, `PostgreSQL :5432`, `MySQL :3306`, `MQTT :1883`):
+## Alokasi Port & Isolasi Homelab Mini PC (Bebas Bentrok)
+Konfigurasi `docker-compose.yml` disesuaikan agar aman berjalan berdampingan dengan seluruh container homelab Anda (`Coolify :8000/:6001-6002`, `Nextcloud :8080`, `cAdvisor :8081`, `Dozzle :8095`, `Prometheus :9090`, `MinIO :9000/:9002`, `Telegraf :9273`, `PostgreSQL :5432`, `MySQL :3306`, `Node-RED :1880`, `Mosquitto :1883`, `Uptime Kuma :3001`, serta app `:3100`, `:3101`, `:3103`, `:3104`):
 
-| Layanan Agent Tio | Port | Bind IP (Homelab) | Keterangan |
+| Layanan Agent Tio | Port Host | Network & Resource Limit | Keterangan |
 | --- | --- | --- | --- |
-| `tio-backend` (FastAPI) | `8010` | `100.78.113.53` (Tailscale) | API & Swagger `http://100.78.113.53:8010/docs` |
-| `tio-dashboard` (Next.js) | `3010` | `100.78.113.53` (Tailscale) | UI Dashboard `http://100.78.113.53:3010` |
-| `tio-timescaledb` (PG16) | internal `5432` | Docker internal network | Tidak diekspos ke host agar tidak bentrok PG host |
-| Uptime Kuma Monitor | - | - | Target HTTP check: `http://100.78.113.53:8010/api/health` |
+| `tio-backend` (FastAPI) | `8010` (`:8000` internal) | `tio_net` • `512m` RAM / `1.0` CPU | API & Swagger `http://100.78.113.53:8010/docs` |
+| `tio-dashboard` (Next.js) | `3010` (`:3000` internal) | `tio_net` • `384m` RAM / `0.75` CPU | UI Dashboard (`NEXT_PUBLIC_API_BASE_URL=auto` ikut LAN/Tailscale/localhost) |
+| `tio-worker` (Scheduler) | Tidak ekspos ke host | `tio_net` • `512m` RAM / `0.75` CPU | Polling 15m + healthcheck DB ping (`depends_on: backend healthy`) |
+| `tio-timescaledb` (PG16) | Internal `5432` saja | `tio_net` • `512m` RAM / `1.0` CPU | Tidak bentrok `postgres:5432` host, `max_connections=40`, volume `tio_tio_pgdata` |
+
+- **Network terisolasi (`tio_net`)**: DNS internal (`timescaledb`, `backend`, `worker`, `dashboard`) terpisah dari `coolify`, `postgres`, atau `redis` milik stack lain.
+- **Log rotation (`json-file` max `10m` x 3 file)**: Menjaga SSD Mini PC & performa **Dozzle** (`:8095`).
+- **Fleksibel via `.env`**: Jika ingin port web sejajar blok `310x`, cukup ubah `TIO_WEB_PORT=3102` atau `3105` di `.env` (CORS LAN/Tailscale sudah mendukung port dinamis).
 
 ---
 
@@ -69,16 +73,16 @@ Agent Tio memakai **Google Gemini AI** lewat endpoint OpenAI-compatible:
 
 ---
 
-## Deployment Homelab Mini PC (Docker Compose + Tailscale)
-1. Pastikan file `.env` di root repo sudah terisi (default sudah diarahkan ke `TIO_BIND_IP=100.78.113.53`, `TIO_API_PORT=8010`, `TIO_WEB_PORT=3010`, `TZ=Asia/Jakarta`, serta `COMPOSE_PARALLEL_LIMIT=1`).
+## Deployment Homelab Mini PC (Docker Compose + Tailscale / LAN)
+1. Pastikan file `.env` di root repo sudah terisi `TIO_POSTGRES_USER`, `TIO_POSTGRES_PASSWORD`, `TIO_POSTGRES_DB`, `TIO_LLM_API_KEY`, `TIO_BIND_IP=0.0.0.0`, `NEXT_PUBLIC_API_BASE_URL=auto`, `TIO_API_PORT=8010`, `TIO_WEB_PORT=3010`, serta `TZ=Asia/Jakarta`.
 2. Jalankan stack:
 ```powershell
 docker compose up -d --build
 ```
-3. Akses lewat **Tailscale VPN** (`100.78.113.53`):
-   - Dashboard: `http://100.78.113.53:3010`
+3. Akses lewat **Tailscale VPN** (`100.78.113.53`) atau **LAN** (`192.168.25.105`):
+   - Dashboard: `http://100.78.113.53:3010` (atau `http://192.168.25.105:3010`)
    - API Health (untuk Uptime Kuma): `http://100.78.113.53:8010/api/health`
-   - Jika ingin akses dari LAN lokal juga, ubah `TIO_BIND_IP=192.168.25.105` atau `0.0.0.0` (tetap lindungi dengan firewall LAN/VPN).
+   - Mode `NEXT_PUBLIC_API_BASE_URL=auto` membuat dashboard otomatis memanggil backend pada hostname yang sama (`100.78.113.53:8010`, `192.168.25.105:8010`, atau `127.0.0.1:8010`).
 
 ---
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { API_BASE, type MarketStreamTick } from "@/lib/api";
+import { getApiBase, type MarketStreamTick } from "@/lib/api";
 
 export type StreamStatus = "live" | "connecting" | "fallback" | "paused";
 
@@ -37,7 +37,7 @@ export function useMarketStream({
     }
 
     setStreamStatus("connecting");
-    const url = `${API_BASE}/api/stream/market?exchange=${encodeURIComponent(
+    const url = `${getApiBase()}/api/stream/market?exchange=${encodeURIComponent(
       exchange
     )}&symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(
       timeframe

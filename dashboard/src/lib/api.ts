@@ -394,6 +394,12 @@ export interface RealtimeTradePlan {
   target_price_2: number;
   support_level: number;
   resistance_level: number;
+  ma200_price?: number | null;
+  distance_to_ma200_pct?: number | null;
+  ma200_locked?: boolean;
+  break_even_price?: number;
+  round_trip_cost_pct?: number;
+  trigger_price_bullish?: number;
   risk_reward_ratio: number;
   stop_distance_pct: number;
   target_1_pct: number;
@@ -430,7 +436,38 @@ export interface RealtimeAnalysisResponse {
   layers: RealtimeAnalysisLayer[];
   waiting_conditions: string[];
   trade_plan: RealtimeTradePlan;
+  stages?: {
+    stage_1_filter: {
+      status: "READY" | "LOCKED_WAIT" | "BLOCKED";
+      ma200_locked: boolean;
+      distance_to_ma200_pct: number | null;
+      readiness_score: number;
+      min_score_required: number;
+      summary: string;
+    };
+    stage_2_plan: {
+      break_even_price: number;
+      round_trip_cost_pct: number;
+      trigger_price_bullish: number;
+      trigger_price_invalidation: number;
+      risk_per_trade_pct: number;
+      atr_stop_multiplier: number;
+    };
+    stage_3_execution: {
+      can_execute_now: boolean;
+      recommended_mode: string;
+      checklist: string[];
+    };
+  };
   llm_explanation: RealtimeLLMExplanation;
+}
+
+export interface AdvisorAskResponse {
+  answer: string;
+  key_numbers_used: string[];
+  caution_note: string;
+  used_llm: boolean;
+  model_name: string;
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {

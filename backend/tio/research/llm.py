@@ -209,7 +209,7 @@ class LLMClient:
                 ],
                 response_format={"type": "json_object"},
                 temperature=0.2,
-                max_tokens=2500,
+                max_tokens=3500,
             )
             content = _clean_json_text(resp.choices[0].message.content or "{}")
             usage = getattr(resp, "usage", None)
@@ -334,7 +334,7 @@ class LLMClient:
                 ],
                 response_format={"type": "json_object"},
                 temperature=0.2,
-                max_tokens=2000,
+                max_tokens=4000,
             )
             content = _clean_json_text(resp.choices[0].message.content or "{}")
             usage = getattr(resp, "usage", None)
@@ -421,3 +421,107 @@ class LLMClient:
             used_llm=False,
             model_name="deterministic",
         )
+
+    def answer_chart_question(
+        self,
+        db: Session,
+        *,
+        question: str,
+        analysis_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        clean_q = sanitize_untrusted_text(question, max_len=400)
+        client = self._get_client()
+        if client is None or self.remaining_budget_usd(db) <= 0.0:
+            return self._deterministic_answer(clean_q, analysis_payload)
+
+        system_prompt = (
+            "Kamu adalah Co-Pilot Agent Tio yang menjawab pertanyaan pemula tentang grafik "
+            "dan rencana open posisi.\n"
+            "ATURAN KETAT:\n"
+            "1. Jawab dalam Bahasa Indonesia yang ramah pemula, ringkas, dan jelas.\n"
+            "2. HANYA gunakan angka yang ada di JSON `analysis_payload` (DILARANG mengarang harga).\n"
+            "3. Keluarkan JSON valid dengan kunci tepat: "
+            '{"answer": str, "key_numbers_used": list[str], "caution_note": str}.'
+        )
+        user_prompt = json.dumps(
+            {"question": clean_q, "analysis_payload": analysis_payload},
+            ensure_ascii=False,
+            default=str,
+        )
+        try:
+            resp = client.chat.completions.create(
+                model=self.settings.llm_large_model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+                max_tokens=3500,
+            )
+            content = _clean_json_text(resp.choices[0].message.content or "{}")
+            usage = getattr(resp, "usage", None)
+            if usage is not None:
+                self._record_usage(
+                    db,
+                    model=self.settings.llm_large_model,
+                    prompt_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+                    completion_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                    is_large=True,
+                )
+            data = json.loads(content)
+            return {
+                "answer": str(data.get("answer") or ""),
+                "key_numbers_used": [str(x) for x in (data.get("key_numbers_used") or [])],
+                "caution_note": str(
+                    data.get("caution_note")
+                    or "Selalu uji di Demo Trading dan patuhi Stop Loss sebelum eksekusi manual."
+                ),
+                "used_llm": True,
+                "model_name": self.settings.llm_large_model,
+            }
+        except Exception:
+            return self._deterministic_answer(clean_q, analysis_payload)
+
+    @staticmethod
+    def _deterministic_answer(question: str, facts: dict[str, Any]) -> dict[str, Any]:
+        plan = facts.get("trade_plan", {})
+        waiting = facts.get("waiting_conditions", [])
+        symbol = facts.get("symbol", "")
+        verdict = facts.get("verdict", "WATCH_WAIT")
+        q_lower = question.lower()
+
+        if "break" in q_lower or "fee" in q_lower or "pajak" in q_lower or "balik" in q_lower:
+            ans = (
+                f"Untuk {symbol}, harga balik modal (Break-Even) setelah fee exchange dan pajak "
+                f"bolak-balik ({plan.get('round_trip_cost_pct', 1.02)}%) adalah "
+                f"{plan.get('break_even_price')}. Target TP 1 ada di {plan.get('target_price_1')} "
+                f"(+{plan.get('target_1_pct', 0)}%)."
+            )
+        elif "ma 200" in q_lower or "ma200" in q_lower or "ema" in q_lower:
+            ans = (
+                f"Harga saat ini ({plan.get('current_price')}) berada pada jarak "
+                f"{plan.get('distance_to_ma200_pct')}% terhadap MA 200 ({plan.get('ma200_price')}). "
+                f"Status kunci anti-FOMO MA 200: {'TERKUNCI' if plan.get('ma200_locked') else 'AMAN'}."
+            )
+        else:
+            ans = (
+                f"Status {symbol} saat ini adalah {verdict} (Skor {facts.get('readiness_score')}/100, "
+                f"Regime {facts.get('regime')}). "
+                + (
+                    "Syarat yang ditunggu: " + "; ".join(waiting[:2])
+                    if waiting
+                    else f"Entry referensi {plan.get('entry_price')}, SL {plan.get('invalidation_price')}, TP1 {plan.get('target_price_1')}."
+                )
+            )
+        return {
+            "answer": ans,
+            "key_numbers_used": [
+                f"Entry: {plan.get('entry_price')}",
+                f"SL: {plan.get('invalidation_price')}",
+                f"Break-Even: {plan.get('break_even_price')}",
+            ],
+            "caution_note": "Mode ringkasan kode deterministik; keputusan & eksekusi tetap manual.",
+            "used_llm": False,
+            "model_name": "deterministic",
+        }

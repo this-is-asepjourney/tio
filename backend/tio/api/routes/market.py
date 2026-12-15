@@ -15,6 +15,7 @@ from tio.analysis.advisor import RealtimeAdvisorService
 from tio.analysis.indicators import compute_indicators, extract_latest_snapshot
 from tio.analysis.regime import classify_regime
 from tio.api.schemas import (
+    AskAdvisorRequest,
     AssetOut,
     CandlesResponse,
     CandleWithIndicatorsOut,
@@ -287,6 +288,45 @@ def get_realtime_analysis(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/analysis/ask")
+def ask_realtime_advisor(
+    req: AskAdvisorRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if req.timeframe not in SUPPORTED_TIMEFRAMES:
+        raise HTTPException(status_code=400, detail=f"Timeframe tidak didukung: {req.timeframe}.")
+    svc = RealtimeAdvisorService()
+    try:
+        analysis = svc.analyze(
+            db,
+            exchange=req.exchange,
+            symbol=req.symbol,
+            timeframe=req.timeframe,
+            live=req.live,
+            include_llm=False,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    payload_for_llm = {
+        "exchange": analysis["exchange"],
+        "symbol": analysis["symbol"],
+        "timeframe": analysis["timeframe"],
+        "verdict": analysis["verdict"],
+        "readiness_score": analysis["readiness_score"],
+        "regime": analysis["regime"],
+        "latest_indicators": analysis["latest_indicators"],
+        "trade_plan": analysis["trade_plan"],
+        "waiting_conditions": analysis["waiting_conditions"],
+        "stages": analysis["stages"],
+    }
+    return svc.llm.answer_chart_question(
+        db,
+        question=req.question,
+        analysis_payload=payload_for_llm,
+    )
 
 
 def _build_stream_tick(

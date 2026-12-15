@@ -6,12 +6,14 @@ import {
   CrosshairMode,
   LineStyle,
   createChart,
+  type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type SeriesMarker,
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { Pause, Play, Radio } from "lucide-react";
+import { Maximize2, Pause, Play, Radio } from "lucide-react";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import {
   TIMEFRAME_OPTIONS,
@@ -23,7 +25,7 @@ import {
 } from "@/lib/api";
 import type { StreamStatus } from "@/hooks/useMarketStream";
 
-interface TradePlanLines {
+export interface TradePlanLines {
   entry?: number;
   stopLoss?: number;
   target1?: number;
@@ -74,8 +76,16 @@ export function CandlestickChart({
   tradePlanLines = null,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const ema20SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema50SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const ma200SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbUpperSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbLowerSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const contextKeyRef = useRef<string>("");
   const lastPriceRef = useRef<number | null>(null);
 
   const [showEma, setShowEma] = useState(true);
@@ -84,9 +94,10 @@ export function CandlestickChart({
   const [showPlanLines, setShowPlanLines] = useState(true);
   const [priceFlash, setPriceFlash] = useState<"up" | "down" | null>(null);
 
+  // 1) Mount chart & all series ONCE (prevents flicker & zoom reset)
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || candles.length === 0) return;
+    if (!el) return;
 
     const chart = createChart(el, {
       layout: {
@@ -115,10 +126,12 @@ export function CandlestickChart({
         borderColor: "#334155",
         timeVisible: true,
         secondsVisible: false,
+        rightOffset: 6,
       },
       width: el.clientWidth,
       height: 430,
     });
+    chartRef.current = chart;
 
     const candleSeries = chart.addCandlestickSeries({
       upColor: "#10b981",
@@ -128,6 +141,85 @@ export function CandlestickChart({
       wickDownColor: "#ef4444",
     });
     candleSeriesRef.current = candleSeries;
+
+    const volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: "volume" },
+      priceScaleId: "",
+    });
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.82, bottom: 0 },
+    });
+    volumeSeriesRef.current = volumeSeries;
+
+    ema20SeriesRef.current = chart.addLineSeries({
+      color: "#38bdf8",
+      lineWidth: 1,
+      title: "EMA 20",
+      lastValueVisible: true,
+      priceLineVisible: false,
+    });
+    ema50SeriesRef.current = chart.addLineSeries({
+      color: "#f59e0b",
+      lineWidth: 1,
+      title: "EMA 50",
+      lastValueVisible: true,
+      priceLineVisible: false,
+    });
+    ma200SeriesRef.current = chart.addLineSeries({
+      color: "#a855f7",
+      lineWidth: 2,
+      title: "MA 200",
+      lastValueVisible: true,
+      priceLineVisible: false,
+    });
+    bbUpperSeriesRef.current = chart.addLineSeries({
+      color: "rgba(148,163,184,0.6)",
+      lineWidth: 1,
+      title: "BB Upper",
+      visible: false,
+      priceLineVisible: false,
+    });
+    bbLowerSeriesRef.current = chart.addLineSeries({
+      color: "rgba(148,163,184,0.6)",
+      lineWidth: 1,
+      title: "BB Lower",
+      visible: false,
+      priceLineVisible: false,
+    });
+
+    const ro = new ResizeObserver(() => {
+      if (containerRef.current && chartRef.current) {
+        chartRef.current.applyOptions({ width: containerRef.current.clientWidth });
+      }
+    });
+    ro.observe(el);
+
+    return () => {
+      ro.disconnect();
+      priceLinesRef.current = [];
+      candleSeriesRef.current = null;
+      volumeSeriesRef.current = null;
+      ema20SeriesRef.current = null;
+      ema50SeriesRef.current = null;
+      ma200SeriesRef.current = null;
+      bbUpperSeriesRef.current = null;
+      bbLowerSeriesRef.current = null;
+      chartRef.current = null;
+      contextKeyRef.current = "";
+      chart.remove();
+    };
+  }, []);
+
+  // 2) Update candle & indicator data IN-PLACE while preserving visible zoom/pan range
+  useEffect(() => {
+    const chart = chartRef.current;
+    const candleSeries = candleSeriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    if (!chart || !candleSeries || !volumeSeries || candles.length === 0) return;
+
+    const nextKey = `${symbol}|${timeframe}`;
+    const isSameContext = contextKeyRef.current === nextKey;
+    const savedRange = isSameContext ? chart.timeScale().getVisibleLogicalRange() : null;
 
     candleSeries.setData(
       candles.map((c) => ({
@@ -139,14 +231,6 @@ export function CandlestickChart({
       }))
     );
 
-    const volumeSeries = chart.addHistogramSeries({
-      priceFormat: { type: "volume" },
-      priceScaleId: "",
-    });
-    volumeSeriesRef.current = volumeSeries;
-    volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.82, bottom: 0 },
-    });
     volumeSeries.setData(
       candles.map((c) => ({
         time: c.time as UTCTimestamp,
@@ -155,65 +239,31 @@ export function CandlestickChart({
       }))
     );
 
-    if (showEma) {
-      const ema20Series = chart.addLineSeries({
-        color: "#38bdf8",
-        lineWidth: 1,
-        title: "EMA 20",
-      });
-      ema20Series.setData(
-        candles
-          .filter((c) => c.ema_20 !== null)
-          .map((c) => ({ time: c.time as UTCTimestamp, value: c.ema_20 as number }))
-      );
-
-      const ema50Series = chart.addLineSeries({
-        color: "#f59e0b",
-        lineWidth: 1,
-        title: "EMA 50",
-      });
-      ema50Series.setData(
-        candles
-          .filter((c) => c.ema_50 !== null)
-          .map((c) => ({ time: c.time as UTCTimestamp, value: c.ema_50 as number }))
-      );
-    }
-
-    if (showMa200) {
-      const ma200Series = chart.addLineSeries({
-        color: "#a855f7",
-        lineWidth: 2,
-        title: "MA 200",
-      });
-      ma200Series.setData(
-        candles
-          .filter((c) => c.ma_200 !== null)
-          .map((c) => ({ time: c.time as UTCTimestamp, value: c.ma_200 as number }))
-      );
-    }
-
-    if (showBb) {
-      const bbUpper = chart.addLineSeries({
-        color: "rgba(148,163,184,0.6)",
-        lineWidth: 1,
-        title: "BB Upper",
-      });
-      bbUpper.setData(
-        candles
-          .filter((c) => c.bb_upper !== null)
-          .map((c) => ({ time: c.time as UTCTimestamp, value: c.bb_upper as number }))
-      );
-      const bbLower = chart.addLineSeries({
-        color: "rgba(148,163,184,0.6)",
-        lineWidth: 1,
-        title: "BB Lower",
-      });
-      bbLower.setData(
-        candles
-          .filter((c) => c.bb_lower !== null)
-          .map((c) => ({ time: c.time as UTCTimestamp, value: c.bb_lower as number }))
-      );
-    }
+    ema20SeriesRef.current?.setData(
+      candles
+        .filter((c) => c.ema_20 !== null)
+        .map((c) => ({ time: c.time as UTCTimestamp, value: c.ema_20 as number }))
+    );
+    ema50SeriesRef.current?.setData(
+      candles
+        .filter((c) => c.ema_50 !== null)
+        .map((c) => ({ time: c.time as UTCTimestamp, value: c.ema_50 as number }))
+    );
+    ma200SeriesRef.current?.setData(
+      candles
+        .filter((c) => c.ma_200 !== null)
+        .map((c) => ({ time: c.time as UTCTimestamp, value: c.ma_200 as number }))
+    );
+    bbUpperSeriesRef.current?.setData(
+      candles
+        .filter((c) => c.bb_upper !== null)
+        .map((c) => ({ time: c.time as UTCTimestamp, value: c.bb_upper as number }))
+    );
+    bbLowerSeriesRef.current?.setData(
+      candles
+        .filter((c) => c.bb_lower !== null)
+        .map((c) => ({ time: c.time as UTCTimestamp, value: c.bb_lower as number }))
+    );
 
     const candleTimes = new Set(candles.map((c) => c.time));
     const markers: SeriesMarker<Time>[] = signals
@@ -231,81 +281,102 @@ export function CandlestickChart({
       .filter((m) => candleTimes.has(Number(m.time)))
       .sort((a, b) => Number(a.time) - Number(b.time));
 
-    if (markers.length > 0) {
-      candleSeries.setMarkers(markers);
-    }
+    candleSeries.setMarkers(markers);
 
-    if (showPlanLines && tradePlanLines) {
-      if (tradePlanLines.target1) {
-        candleSeries.createPriceLine({
-          price: tradePlanLines.target1,
-          color: "#10b981",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: "TP 1",
-        });
-      }
-      if (tradePlanLines.entry) {
-        candleSeries.createPriceLine({
-          price: tradePlanLines.entry,
-          color: "#38bdf8",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: "Entry",
-        });
-      }
-      if (tradePlanLines.stopLoss) {
-        candleSeries.createPriceLine({
-          price: tradePlanLines.stopLoss,
-          color: "#f43f5e",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: "SL / Invalidasi",
-        });
-      }
-      if (tradePlanLines.resistance) {
-        candleSeries.createPriceLine({
-          price: tradePlanLines.resistance,
-          color: "rgba(148,163,184,0.45)",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: false,
-          title: "Res",
-        });
-      }
-      if (tradePlanLines.support) {
-        candleSeries.createPriceLine({
-          price: tradePlanLines.support,
-          color: "rgba(148,163,184,0.45)",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: false,
-          title: "Sup",
-        });
+    if (isSameContext && savedRange !== null) {
+      chart.timeScale().setVisibleLogicalRange(savedRange);
+    } else {
+      chart.timeScale().fitContent();
+      contextKeyRef.current = nextKey;
+    }
+  }, [candles, signals, symbol, timeframe]);
+
+  // 3) Toggle indicator overlay visibility WITHOUT touching data or zoom
+  useEffect(() => {
+    ema20SeriesRef.current?.applyOptions({ visible: showEma });
+    ema50SeriesRef.current?.applyOptions({ visible: showEma });
+    ma200SeriesRef.current?.applyOptions({ visible: showMa200 });
+    bbUpperSeriesRef.current?.applyOptions({ visible: showBb });
+    bbLowerSeriesRef.current?.applyOptions({ visible: showBb });
+  }, [showEma, showMa200, showBb]);
+
+  // 4) Update horizontal Trade Plan price lines cleanly without resetting chart
+  useEffect(() => {
+    const candleSeries = candleSeriesRef.current;
+    if (!candleSeries) return;
+
+    for (const line of priceLinesRef.current) {
+      try {
+        candleSeries.removePriceLine(line);
+      } catch {
+        // Ignore already removed lines
       }
     }
+    priceLinesRef.current = [];
 
-    chart.timeScale().fitContent();
+    if (!showPlanLines || !tradePlanLines) return;
 
-    const ro = new ResizeObserver(() => {
-      if (containerRef.current) {
-        chart.applyOptions({ width: containerRef.current.clientWidth });
+    const specs: Array<{
+      price?: number;
+      color: string;
+      style: LineStyle;
+      axisLabel: boolean;
+      title: string;
+    }> = [
+      {
+        price: tradePlanLines.target1,
+        color: "#10b981",
+        style: LineStyle.Dashed,
+        axisLabel: true,
+        title: "TP 1",
+      },
+      {
+        price: tradePlanLines.entry,
+        color: "#38bdf8",
+        style: LineStyle.Dotted,
+        axisLabel: true,
+        title: "Entry",
+      },
+      {
+        price: tradePlanLines.stopLoss,
+        color: "#f43f5e",
+        style: LineStyle.Dashed,
+        axisLabel: true,
+        title: "SL / Invalidasi",
+      },
+      {
+        price: tradePlanLines.resistance,
+        color: "rgba(148,163,184,0.45)",
+        style: LineStyle.Dotted,
+        axisLabel: false,
+        title: "Res",
+      },
+      {
+        price: tradePlanLines.support,
+        color: "rgba(148,163,184,0.45)",
+        style: LineStyle.Dotted,
+        axisLabel: false,
+        title: "Sup",
+      },
+    ];
+
+    for (const s of specs) {
+      if (s.price && s.price > 0) {
+        priceLinesRef.current.push(
+          candleSeries.createPriceLine({
+            price: s.price,
+            color: s.color,
+            lineWidth: 1,
+            lineStyle: s.style,
+            axisLabelVisible: s.axisLabel,
+            title: s.title,
+          })
+        );
       }
-    });
-    ro.observe(el);
+    }
+  }, [tradePlanLines, showPlanLines]);
 
-    return () => {
-      ro.disconnect();
-      candleSeriesRef.current = null;
-      volumeSeriesRef.current = null;
-      chart.remove();
-    };
-  }, [candles, signals, symbol, showEma, showMa200, showBb, showPlanLines, tradePlanLines]);
-
-  // Smooth in-place live tick updates without recreating chart / losing zoom
+  // 5) Smooth in-place live SSE tick updates (updates rightmost candle only)
   useEffect(() => {
     if (!liveTick || liveTick.symbol !== symbol || liveTick.timeframe !== timeframe) return;
     const cSeries = candleSeriesRef.current;
@@ -345,6 +416,10 @@ export function CandlestickChart({
     }
     lastPriceRef.current = nextPx;
   }, [liveTick, symbol, timeframe]);
+
+  const handleResetZoom = () => {
+    chartRef.current?.timeScale().fitContent();
+  };
 
   const activePrice =
     liveTick?.ticker.last_price ??
@@ -477,7 +552,7 @@ export function CandlestickChart({
         </div>
       </div>
 
-      {/* Timeframe Selector + Overlay Toggles */}
+      {/* Timeframe Selector + Overlay Toggles + Reset Zoom */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] text-slate-400 mr-1">
@@ -500,7 +575,7 @@ export function CandlestickChart({
           ))}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
             type="button"
             onClick={() => setShowEma((v) => !v)}
@@ -544,6 +619,15 @@ export function CandlestickChart({
             }`}
           >
             Level Plan
+          </button>
+          <button
+            type="button"
+            onClick={handleResetZoom}
+            title="Kembalikan zoom ke seluruh candle"
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+          >
+            <Maximize2 className="h-3 w-3" />
+            Reset Zoom
           </button>
         </div>
       </div>

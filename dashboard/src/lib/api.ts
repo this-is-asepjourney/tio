@@ -1,13 +1,14 @@
 export function getApiBase(): string {
   const configured = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/$/, "");
-  if (configured && configured.toLowerCase() !== "auto") {
-    return configured;
+  const normalized = configured.toLowerCase();
+  if (!configured || normalized === "auto" || normalized === "proxy") {
+    if (typeof window !== "undefined") {
+      return "";
+    }
+    const apiPort = (process.env.NEXT_PUBLIC_API_PORT || "8010").trim();
+    return `http://127.0.0.1:${apiPort}`;
   }
-  const apiPort = (process.env.NEXT_PUBLIC_API_PORT || "8010").trim();
-  if (typeof window !== "undefined" && window.location?.hostname) {
-    return `${window.location.protocol}//${window.location.hostname}:${apiPort}`;
-  }
-  return `http://127.0.0.1:${apiPort}`;
+  return configured;
 }
 
 export const API_BASE = getApiBase();
@@ -492,7 +493,18 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+    let detailMessage = text;
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as { detail?: unknown };
+        if (typeof parsed?.detail === "string" && parsed.detail.trim()) {
+          detailMessage = parsed.detail;
+        }
+      } catch {
+        // Keep raw text when response is not JSON
+      }
+    }
+    throw new Error(detailMessage || `HTTP ${res.status}`);
   }
   return res.json() as Promise<T>;
 }

@@ -25,7 +25,7 @@ Konfigurasi `docker-compose.yml` disesuaikan agar aman berjalan berdampingan den
 | Layanan Agent Tio | Port Host | Network & Resource Limit | Keterangan |
 | --- | --- | --- | --- |
 | `tio-backend` (FastAPI) | `8010` (`:8000` internal) | `tio_net` • `512m` RAM / `1.0` CPU | API & Swagger `http://100.78.113.53:8010/docs` |
-| `tio-dashboard` (Next.js) | `3010` (`:3000` internal) | `tio_net` • `384m` RAM / `0.75` CPU | UI Dashboard (`NEXT_PUBLIC_API_BASE_URL=auto` ikut LAN/Tailscale/localhost) |
+| `tio-dashboard` (Next.js) | `3010` (`:3000` internal) | `tio_net` • `384m` RAM / `0.75` CPU | UI Dashboard (`proxy` same-origin `/api/*` → `http://backend:8000`) |
 | `tio-worker` (Scheduler) | Tidak ekspos ke host | `tio_net` • `512m` RAM / `0.75` CPU | Polling 15m + healthcheck DB ping (`depends_on: backend healthy`) |
 | `tio-timescaledb` (PG16) | Internal `5432` saja | `tio_net` • `512m` RAM / `1.0` CPU | Tidak bentrok `postgres:5432` host, `max_connections=40`, volume `tio_tio_pgdata` |
 
@@ -74,7 +74,7 @@ Agent Tio memakai **Google Gemini AI** lewat endpoint OpenAI-compatible:
 ---
 
 ## Deployment Homelab Mini PC (Docker Compose + Tailscale / LAN)
-1. Pastikan file `.env` di root repo sudah terisi `TIO_POSTGRES_USER`, `TIO_POSTGRES_PASSWORD`, `TIO_POSTGRES_DB`, `TIO_LLM_API_KEY`, `TIO_BIND_IP=0.0.0.0`, `NEXT_PUBLIC_API_BASE_URL=auto`, `TIO_API_PORT=8010`, `TIO_WEB_PORT=3010`, serta `TZ=Asia/Jakarta`.
+1. Pastikan file `.env` di root repo sudah terisi `TIO_POSTGRES_USER`, `TIO_POSTGRES_PASSWORD`, `TIO_POSTGRES_DB`, `TIO_LLM_API_KEY`, `TIO_BIND_IP=0.0.0.0`, `TIO_API_PORT=8010`, `TIO_WEB_PORT=3010`, serta `TZ=Asia/Jakarta`.
 2. Jalankan stack:
 ```powershell
 docker compose up -d --build
@@ -82,7 +82,7 @@ docker compose up -d --build
 3. Akses lewat **Tailscale VPN** (`100.78.113.53`) atau **LAN** (`192.168.25.105`):
    - Dashboard: `http://100.78.113.53:3010` (atau `http://192.168.25.105:3010`)
    - API Health (untuk Uptime Kuma): `http://100.78.113.53:8010/api/health`
-   - Mode `NEXT_PUBLIC_API_BASE_URL=auto` membuat dashboard otomatis memanggil backend pada hostname yang sama (`100.78.113.53:8010`, `192.168.25.105:8010`, atau `127.0.0.1:8010`).
+   - Dashboard otomatis meneruskan request `/api/*` dan SSE stream lewat proxy server Next.js ke `http://backend:8000` di dalam jaringan internal `tio_net` (same-origin, bebas kendala CORS maupun firewall port `8010`).
 
 ---
 

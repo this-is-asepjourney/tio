@@ -255,6 +255,16 @@ export interface JournalTrade {
   distance_to_tp_pct: number | null;
 }
 
+export type DemoDisplayCurrency = "IDR" | "USD" | "DUAL";
+
+export interface DemoSettings {
+  initial_capital_idr: number;
+  display_currency: DemoDisplayCurrency;
+  auto_close_enabled: boolean;
+  trailing_stop_pct: number | null;
+  usdt_idr_rate?: number;
+}
+
 export interface DemoSummary {
   snapshot_time: string;
   initial_capital_idr: number;
@@ -271,10 +281,60 @@ export interface DemoSummary {
   total_closed_trades: number;
   win_rate_pct: number;
   profit_factor: number;
+  usdt_idr_rate?: number;
+  settings?: DemoSettings;
   holdings: Record<string, number>;
   warnings: string[];
   open_trades: JournalTrade[];
   closed_trades: JournalTrade[];
+}
+
+export interface DemoAutoCloseResponse {
+  auto_close_enabled: boolean;
+  checked_count: number;
+  auto_closed_trades: Array<{
+    trade_id: number;
+    symbol: string;
+    reason: string;
+    exit_price: number;
+    realized_pnl: number;
+  }>;
+  trailing_updates: Array<{
+    trade_id: number;
+    symbol: string;
+    new_sl: number;
+    mark_price: number;
+  }>;
+  summary: DemoSummary;
+}
+
+export interface DemoTicketReviewResponse {
+  grade: string;
+  verdict: "LAYAK_UJI" | "REVISI_DULU" | "RISIKO_TINGGI";
+  ringkasan: string;
+  catatan_positif: string[];
+  peringatan_risiko: string[];
+  saran_perbaikan: string[];
+  used_llm: boolean;
+  model_name: string;
+  market_verdict: string;
+  market_readiness_score: number;
+  market_regime: string;
+  metrics: {
+    entry_price: number;
+    invalidation_price: number | null;
+    target_price: number | null;
+    break_even_price: number;
+    quantity: number;
+    notional_idr: number;
+    notional_usd: number;
+    allocation_pct: number;
+    risk_pct_of_equity: number;
+    risk_reward_ratio: number;
+    stop_atr_multiple: number | null;
+    tp_above_break_even: boolean;
+    cash_sufficient: boolean;
+  };
 }
 
 export interface DemoOpenResponse {

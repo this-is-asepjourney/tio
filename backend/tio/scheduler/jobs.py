@@ -10,6 +10,7 @@ from tio.backtest.evaluator import SignalEvaluator
 from tio.collector.service import CollectorService
 from tio.config import AppConfig, get_settings, load_app_config
 from tio.db.session import SessionLocal, log_system_event
+from tio.demo.service import DemoSimulatorService
 from tio.journal.service import JournalService
 from tio.notifications.telegram import (
     TelegramNotifier,
@@ -126,6 +127,31 @@ def run_collector_cycle(
             summary["signals_created"] += len(signals)
             for sig in signals:
                 tg.send_text(format_signal_message(sig), db=db, event_type="signal")
+
+        try:
+            ac = DemoSimulatorService(config=cfg).check_and_trigger_auto_close(
+                db, use_live_tickers=False
+            )
+            summary["demo_auto_closed"] = len(ac.get("auto_closed_trades", []))
+            for item in ac.get("auto_closed_trades", []):
+                log_system_event(
+                    db,
+                    module="demo",
+                    event_type="demo_auto_close",
+                    message=(
+                        f"Demo #{item['trade_id']} {item['symbol']} auto-closed "
+                        f"({item['reason']}) @ {item['exit_price']}"
+                    ),
+                    details=item,
+                )
+        except Exception as exc:
+            log_system_event(
+                db,
+                level="WARNING",
+                module="demo",
+                event_type="demo_auto_close_error",
+                message=f"Gagal cek auto-close demo: {exc}",
+            )
 
         return summary
 

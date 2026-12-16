@@ -147,6 +147,17 @@ class RealtimeLLMExplanation(BaseModel):
     model_name: str = ""
 
 
+class DemoTicketReview(BaseModel):
+    grade: str = "B"
+    verdict: Literal["LAYAK_UJI", "REVISI_DULU", "RISIKO_TINGGI"] = "REVISI_DULU"
+    ringkasan: str
+    catatan_positif: list[str] = Field(default_factory=list)
+    peringatan_risiko: list[str] = Field(default_factory=list)
+    saran_perbaikan: list[str] = Field(default_factory=list)
+    used_llm: bool = False
+    model_name: str = ""
+
+
 class LLMClient:
     """OpenAI-compatible client with small/large tiers, Pydantic JSON validation, and daily budget cap."""
 
@@ -630,3 +641,136 @@ class LLMClient:
             "used_llm": False,
             "model_name": "deterministic",
         }
+
+    def review_demo_ticket(
+        self,
+        db: Session,
+        *,
+        ticket_facts: dict[str, Any],
+    ) -> DemoTicketReview:
+        client = self._get_client()
+        if client is None or self.remaining_budget_usd(db) <= 0.0:
+            return self._deterministic_demo_ticket_review(ticket_facts)
+
+        system_prompt = (
+            "Kamu adalah Co-Pilot Auditor Order Ticket Agent Tio yang membantu pemula "
+            "mengevaluasi rencana Open Posisi Demo sebelum eksekusi.\n"
+            "ATURAN KETAT:\n"
+            "1. DILARANG mengarang angka. Gunakan HANYA angka dari `ticket_facts`.\n"
+            "2. Format harga IDR dengan `Rp ... jt`/`Rp ...` dan USDT dengan `... USDT`, "
+            "serta kuantitas beserta nama koin.\n"
+            "3. Keluarkan JSON valid dengan kunci tepat: "
+            '{"grade": "A"|"B"|"C"|"D", "verdict": "LAYAK_UJI"|"REVISI_DULU"|"RISIKO_TINGGI", '
+            '"ringkasan": str, "catatan_positif": list[str], "peringatan_risiko": list[str], '
+            '"saran_perbaikan": list[str]}.'
+        )
+        user_prompt = "Fakta rencana order ticket demo:\n" + json.dumps(
+            ticket_facts, ensure_ascii=False, default=str
+        )
+        try:
+            resp = client.chat.completions.create(
+                model=self.settings.llm_large_model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+                max_tokens=3000,
+            )
+            content = _clean_json_text(resp.choices[0].message.content or "{}")
+            usage = getattr(resp, "usage", None)
+            if usage is not None:
+                self._record_usage(
+                    db,
+                    model=self.settings.llm_large_model,
+                    prompt_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+                    completion_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                    is_large=True,
+                )
+            parsed = DemoTicketReview.model_validate_json(content)
+            parsed.used_llm = True
+            parsed.model_name = self.settings.llm_large_model
+            return parsed
+        except Exception:
+            return self._deterministic_demo_ticket_review(ticket_facts)
+
+    @staticmethod
+    def _deterministic_demo_ticket_review(facts: dict[str, Any]) -> DemoTicketReview:
+        symbol = str(facts.get("symbol", ""))
+        entry_px = _fmt_price(facts.get("entry_price"), symbol)
+        sl_px = _fmt_price(facts.get("invalidation_price"), symbol)
+        tp_px = _fmt_price(facts.get("target_price"), symbol)
+        qty_str = _fmt_coin(facts.get("quantity"), symbol)
+        rr = float(facts.get("risk_reward_ratio") or 0.0)
+        risk_pct = float(facts.get("risk_pct_of_equity") or 0.0)
+        alloc_pct = float(facts.get("allocation_pct") or 0.0)
+        tp_above_be = bool(facts.get("tp_above_break_even", True))
+        cash_ok = bool(facts.get("cash_sufficient", True))
+        ma200_locked = bool(facts.get("ma200_locked", False))
+        regime = str(facts.get("regime") or "UNKNOWN")
+        stop_atr = facts.get("stop_atr_multiple")
+
+        positif: list[str] = []
+        peringatan: list[str] = []
+        saran: list[str] = []
+
+        if 0 < risk_pct <= 1.0:
+            positif.append(f"Risiko modal terjaga ({risk_pct:.2f}% <= batas ideal 1.0%).")
+        elif risk_pct > 1.5:
+            peringatan.append(f"Risiko modal terlalu besar ({risk_pct:.2f}% ekuitas); standar aman 0,5%–1,0%.")
+            saran.append("Kurangi jumlah koin atau geser porsi modal agar risiko <= 1%.")
+
+        if rr >= 1.5:
+            positif.append(f"Rasio Risk:Reward sehat (1 : {rr:.2f}).")
+        elif rr > 0:
+            peringatan.append(f"Rasio Risk:Reward masih tipis (1 : {rr:.2f}); idealnya >= 1 : 1.5.")
+            saran.append("Naikkan target TP atau tunggu entry lebih dekat ke area support.")
+        else:
+            peringatan.append("Stop Loss atau Target Profit belum valid terhadap harga entry.")
+            saran.append("Pastikan SL < Entry < TP untuk posisi BUY.")
+
+        if tp_above_be:
+            positif.append("Target TP sudah melampaui harga Break-Even (setelah fee & pajak).")
+        else:
+            peringatan.append("Target TP berada di bawah harga Break-Even; posisi berisiko rugi bersih karena fee + pajak.")
+            saran.append(f"Geser TP di atas harga balik modal ({_fmt_price(facts.get('break_even_price'), symbol)}).")
+
+        if not cash_ok:
+            peringatan.append("Saldo kas demo tidak mencukupi untuk nilai order + biaya.")
+            saran.append("Turunkan persentase alokasi atau tambah saldo virtual di panel atas.")
+
+        if ma200_locked:
+            peringatan.append(f"Harga saat ini masih di bawah MA 200 (Regime {regime}).")
+            saran.append("Cocok untuk uji simulasi, tapi tahan dulu bila ingin eksekusi real.")
+        elif regime == "TRENDING_UP":
+            positif.append("Kondisi tren besar mendukung (TRENDING_UP).")
+
+        if stop_atr is not None and stop_atr < 1.0:
+            peringatan.append(f"Jarak SL terlalu sempit ({stop_atr:.2f}x ATR), rawan tersapu noise.")
+            saran.append("Pertimbangkan jarak SL minimal 1.5x–2x ATR.")
+
+        if not cash_ok or risk_pct > 2.0 or rr < 1.0 or not tp_above_be:
+            verdict: Literal["LAYAK_UJI", "REVISI_DULU", "RISIKO_TINGGI"] = "RISIKO_TINGGI"
+            grade = "D" if not cash_ok or rr <= 0 else "C"
+        elif peringatan:
+            verdict = "REVISI_DULU"
+            grade = "B"
+        else:
+            verdict = "LAYAK_UJI"
+            grade = "A"
+
+        ringkasan = (
+            f"Rencana BUY {qty_str} di {entry_px} (SL {sl_px}, TP {tp_px}) mendapat nilai {grade} ({verdict}). "
+            f"Risiko {risk_pct:.2f}% ekuitas, alokasi {alloc_pct:.1f}%, R:R 1:{rr:.2f}."
+        )
+        return DemoTicketReview(
+            grade=grade,
+            verdict=verdict,
+            ringkasan=ringkasan,
+            catatan_positif=positif or ["Struktur order ticket lengkap dengan SL dan TP."],
+            peringatan_risiko=peringatan,
+            saran_perbaikan=saran or ["Order siap diuji di Demo Trading; pantau auto-close SL/TP."],
+            used_llm=False,
+            model_name="deterministic",
+        )

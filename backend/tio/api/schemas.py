@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -199,14 +199,57 @@ class DemoOpenRequest(BaseModel):
     exchange: str = "indodax"
     symbol: str = "BTC/IDR"
     side: str = "BUY"
+    order_type: Literal["MARKET", "LIMIT"] = "MARKET"
     entry_price: float | None = Field(default=None, gt=0)
     quantity: float | None = Field(default=None, gt=0)
+    notional_idr: float | None = Field(default=None, gt=0)
+    notional_usd: float | None = Field(default=None, gt=0)
     risk_pct: float | None = Field(default=0.75, gt=0, le=5.0)
     invalidation_price: float | None = Field(default=None, gt=0)
     target_price: float | None = Field(default=None, gt=0)
+    auto_close_enabled: bool = True
+    trailing_stop_pct: float | None = Field(default=None, ge=0.2, le=25.0)
     signal_id: int | None = None
     emotions_tag: str = "latihan_demo"
     notes: str = ""
+
+
+class DemoSettingsUpdateRequest(BaseModel):
+    initial_capital_idr: float | None = Field(default=None, ge=100_000, le=100_000_000_000)
+    initial_capital_usd: float | None = Field(default=None, ge=10, le=10_000_000)
+    display_currency: Literal["IDR", "USD", "DUAL"] | None = None
+    auto_close_enabled: bool | None = None
+    trailing_stop_pct: float | None = Field(default=None, ge=0.0, le=25.0)
+    reset_trades: bool = False
+
+
+class DemoResetRequest(BaseModel):
+    initial_capital_idr: float | None = Field(default=None, ge=100_000, le=100_000_000_000)
+    initial_capital_usd: float | None = Field(default=None, ge=10, le=10_000_000)
+
+
+class DemoTradeUpdateRequest(BaseModel):
+    invalidation_price: float | None = Field(default=None, gt=0)
+    target_price: float | None = Field(default=None, gt=0)
+    notes: str | None = None
+
+
+class DemoAutoCloseCheckRequest(BaseModel):
+    live_prices: dict[str, float] = Field(default_factory=dict)
+    use_live_tickers: bool = False
+
+
+class DemoTicketReviewRequest(BaseModel):
+    exchange: str = "indodax"
+    symbol: str = "BTC/IDR"
+    timeframe: str = "15m"
+    order_type: Literal["MARKET", "LIMIT"] = "MARKET"
+    entry_price: float = Field(gt=0)
+    invalidation_price: float | None = Field(default=None, gt=0)
+    target_price: float | None = Field(default=None, gt=0)
+    quantity: float = Field(gt=0)
+    trailing_stop_pct: float | None = Field(default=None, ge=0.0, le=25.0)
+    include_llm: bool = True
 
 
 class DemoCloseRequest(BaseModel):

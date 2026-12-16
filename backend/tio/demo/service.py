@@ -8,16 +8,19 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from tio.analysis.advisor import RealtimeAdvisorService
 from tio.analysis.indicators import compute_indicators
 from tio.analysis.scanner import scan_anomalies
 from tio.backtest.evaluator import SignalEvaluator
 from tio.collector.base import CandleDTO
+from tio.collector.live import LiveMarketService
 from tio.collector.service import CollectorService, upsert_candles
 from tio.config import AppConfig, load_app_config
-from tio.db.models import Asset, Candle, JournalTrade, NewsItem, Signal
+from tio.db.models import Asset, Candle, JournalTrade, NewsItem, Signal, SystemLog
 from tio.db.session import log_system_event
 from tio.journal.service import JournalService
 from tio.research.brief import DailyBriefService
+from tio.research.llm import LLMClient
 from tio.risk.advisor import RiskAdvisor
 from tio.strategies.engine import StrategyEngine, load_closed_candles_df
 
@@ -31,6 +34,8 @@ _BASE_PRICES: dict[str, float] = {
     "SOL/USDT": 195.0,
 }
 
+_UNSET = object()
+
 
 class DemoSimulatorService:
     """Provides interactive paper-trading simulation with SL/TP checks and market bar stepping."""
@@ -39,6 +44,95 @@ class DemoSimulatorService:
         self.config = config or load_app_config()
         self.journal = JournalService(config=self.config)
         self.risk_advisor = RiskAdvisor(config=self.config.risk)
+        self.live_market = LiveMarketService()
+
+    def get_usdt_idr_rate(self, db: Session) -> float:
+        """Returns latest closed Indodax USDT/IDR price, or configured fallback."""
+        px = self.journal.get_latest_price(
+            db, exchange="indodax", symbol="USDT/IDR", timeframe=self.config.timeframe
+        )
+        if px is not None and px > 1_000.0:
+            return float(px)
+        return float(self.config.risk.usdt_idr_fallback_rate)
+
+    def get_demo_settings(self, db: Session) -> dict[str, Any]:
+        """Reads persisted demo account settings from the latest SystemLog entry."""
+        defaults: dict[str, Any] = {
+            "initial_capital_idr": float(self.config.risk.default_equity_idr),
+            "display_currency": "IDR",
+            "auto_close_enabled": True,
+            "trailing_stop_pct": None,
+        }
+        latest = db.scalar(
+            select(SystemLog)
+            .where(SystemLog.module == "demo", SystemLog.event_type == "demo_settings")
+            .order_by(SystemLog.id.desc())
+            .limit(1)
+        )
+        if latest and isinstance(latest.details_json, dict):
+            raw = latest.details_json
+            cap = raw.get("initial_capital_idr")
+            if cap is not None and float(cap) > 0:
+                defaults["initial_capital_idr"] = float(cap)
+            disp = str(raw.get("display_currency") or "IDR").upper()
+            if disp in {"IDR", "USD", "DUAL"}:
+                defaults["display_currency"] = disp
+            if "auto_close_enabled" in raw:
+                defaults["auto_close_enabled"] = bool(raw["auto_close_enabled"])
+            tr = raw.get("trailing_stop_pct")
+            defaults["trailing_stop_pct"] = float(tr) if tr is not None and float(tr) > 0 else None
+        return defaults
+
+    def update_demo_settings(
+        self,
+        db: Session,
+        *,
+        initial_capital_idr: float | None = None,
+        initial_capital_usd: float | None = None,
+        display_currency: str | None = None,
+        auto_close_enabled: bool | None = None,
+        trailing_stop_pct: float | None | object = _UNSET,
+        reset_trades: bool = False,
+    ) -> dict[str, Any]:
+        """Persists custom demo virtual balance, currency preference, and auto-close settings."""
+        settings = self.get_demo_settings(db)
+        rate = self.get_usdt_idr_rate(db)
+
+        if initial_capital_idr is not None:
+            settings["initial_capital_idr"] = round(float(initial_capital_idr), 2)
+        elif initial_capital_usd is not None:
+            settings["initial_capital_idr"] = round(float(initial_capital_usd) * rate, 2)
+
+        if display_currency is not None:
+            disp = display_currency.upper()
+            if disp in {"IDR", "USD", "DUAL"}:
+                settings["display_currency"] = disp
+
+        if auto_close_enabled is not None:
+            settings["auto_close_enabled"] = bool(auto_close_enabled)
+
+        if trailing_stop_pct is not _UNSET:
+            if trailing_stop_pct is None or float(trailing_stop_pct) <= 0:
+                settings["trailing_stop_pct"] = None
+            else:
+                settings["trailing_stop_pct"] = round(float(trailing_stop_pct), 2)
+
+        log_system_event(
+            db,
+            module="demo",
+            event_type="demo_settings",
+            message=(
+                f"Demo settings updated: modal={settings['initial_capital_idr']:,.0f} IDR, "
+                f"currency={settings['display_currency']}, auto_close={settings['auto_close_enabled']}"
+            ),
+            details=settings,
+        )
+
+        if reset_trades:
+            db.execute(delete(JournalTrade).where(JournalTrade.is_demo.is_(True)))
+            db.commit()
+
+        return self.get_demo_summary(db)
 
     def seed_demo_environment(
         self,
@@ -292,6 +386,9 @@ class DemoSimulatorService:
         if db.scalar(select(NewsItem).limit(1)) is not None:
             DailyBriefService(config=self.config).generate_and_store(db)
 
+        if initial_capital_idr is not None:
+            self.update_demo_settings(db, initial_capital_idr=initial_capital_idr)
+
         return {
             "assets_count": len(assets),
             "candles_seeded": candles_seeded,
@@ -306,11 +403,16 @@ class DemoSimulatorService:
         exchange: str,
         symbol: str,
         side: str = "BUY",
+        order_type: str = "MARKET",
         entry_price: float | None = None,
         quantity: float | None = None,
+        notional_idr: float | None = None,
+        notional_usd: float | None = None,
         risk_pct: float | None = None,
         invalidation_price: float | None = None,
         target_price: float | None = None,
+        auto_close_enabled: bool | None = None,
+        trailing_stop_pct: float | None = None,
         signal_id: int | None = None,
         emotions_tag: str = "latihan_demo",
         notes: str = "",
@@ -328,6 +430,15 @@ class DemoSimulatorService:
         market_px = self.journal.get_latest_price(
             db, exchange=exchange, symbol=symbol, timeframe=self.config.timeframe
         )
+        if order_type.upper() == "MARKET" and entry_price is None:
+            try:
+                live_tk = self.live_market.get_live_ticker(
+                    db, exchange=exchange, symbol=symbol, live=False
+                )
+                if live_tk and live_tk.last_price > 0:
+                    market_px = live_tk.last_price
+            except Exception:
+                pass
         px = entry_price or market_px or _BASE_PRICES.get(symbol, 100.0)
 
         if invalidation_price is None:
@@ -335,23 +446,57 @@ class DemoSimulatorService:
         if target_price is None:
             target_price = round(px * 1.035, 6)
 
-        risk_state = self.journal.current_risk_state(db, is_demo=True)
-        quote_asset = symbol.split("/")[1] if "/" in symbol else "IDR"
-        base_asset = symbol.split("/")[0] if "/" in symbol else symbol
+        if auto_close_enabled is not None or trailing_stop_pct is not None:
+            self.update_demo_settings(
+                db,
+                auto_close_enabled=auto_close_enabled,
+                trailing_stop_pct=(
+                    trailing_stop_pct if trailing_stop_pct is not None else _UNSET
+                ),
+            )
+
+        settings = self.get_demo_settings(db)
+        cap_idr = float(settings["initial_capital_idr"])
+        usdt_idr_rate = self.get_usdt_idr_rate(db)
+        risk_state = self.journal.current_risk_state(db, base_equity_idr=cap_idr, is_demo=True)
+        quote_asset = symbol.split("/")[1].upper() if "/" in symbol else "IDR"
+        base_asset = symbol.split("/")[0].upper() if "/" in symbol else symbol.upper()
+        is_idr = quote_asset == "IDR"
 
         if quantity is None or quantity <= 0:
-            use_risk_pct = risk_pct or self.config.risk.risk_per_trade_pct
-            rate = (
-                1.0
-                if quote_asset.upper() == "IDR"
-                else self.config.risk.usdt_idr_fallback_rate
+            if notional_idr is not None and notional_idr > 0:
+                notional_quote = notional_idr if is_idr else (notional_idr / usdt_idr_rate)
+                quantity = round(notional_quote / px, 6)
+            elif notional_usd is not None and notional_usd > 0:
+                notional_quote = (notional_usd * usdt_idr_rate) if is_idr else notional_usd
+                quantity = round(notional_quote / px, 6)
+            else:
+                use_risk_pct = risk_pct or self.config.risk.risk_per_trade_pct
+                rate = 1.0 if is_idr else usdt_idr_rate
+                equity_quote = max(risk_state.total_equity_idr / rate, 1.0)
+                risk_amount = equity_quote * (use_risk_pct / 100.0)
+                stop_dist = abs(px - invalidation_price)
+                if stop_dist <= 0:
+                    stop_dist = px * 0.02
+                quantity = round(risk_amount / stop_dist, 6)
+
+        if quantity <= 0:
+            raise ValueError("Jumlah koin (quantity) harus lebih besar dari 0.")
+
+        # Validate demo cash sufficiency (including fee + tax)
+        summary_before = self.journal.compute_portfolio_metrics(
+            db, initial_capital_idr=cap_idr, is_demo=True
+        )
+        fee_rate, tax_rate = self.journal._default_fee_tax_rates(exchange)
+        order_notional_quote = px * quantity
+        order_cost_quote = order_notional_quote * (1.0 + fee_rate + tax_rate)
+        order_cost_idr = order_cost_quote if is_idr else (order_cost_quote * usdt_idr_rate)
+        cash_idr = float(summary_before["cash_idr"])
+        if order_cost_idr > cash_idr * 1.005:
+            raise ValueError(
+                f"Saldo kas demo tidak cukup: butuh ~Rp {order_cost_idr:,.0f}, "
+                f"tersedia Rp {cash_idr:,.0f}. Kurangi ukuran posisi atau naikkan saldo demo."
             )
-            equity_quote = max(risk_state.total_equity_idr / rate, 1.0)
-            risk_amount = equity_quote * (use_risk_pct / 100.0)
-            stop_dist = abs(px - invalidation_price)
-            if stop_dist <= 0:
-                stop_dist = px * 0.02
-            quantity = round(risk_amount / stop_dist, 6)
 
         advice = self.risk_advisor.advise(
             base_asset=base_asset,
@@ -362,6 +507,16 @@ class DemoSimulatorService:
             regime="TRENDING_UP",
             portfolio=risk_state,
         )
+
+        order_prefix = f"[{order_type.upper()}]"
+        clean_notes = notes.strip()
+        final_notes = (
+            f"{order_prefix} {clean_notes}".strip()
+            if clean_notes
+            else f"{order_prefix} Order simulasi demo"
+        )
+        if trailing_stop_pct and trailing_stop_pct > 0:
+            final_notes += f" (Trailing {trailing_stop_pct}%)"
 
         trade = self.journal.create_trade(
             db,
@@ -376,12 +531,268 @@ class DemoSimulatorService:
             is_demo=True,
             auto_calculate_costs=True,
             emotions_tag=emotions_tag,
-            notes=notes or "Order simulasi demo",
+            notes=final_notes,
         )
         return {
             "trade": self.journal.enrich_trade(db, trade),
             "risk_warnings": advice.warnings,
             "summary": self.get_demo_summary(db),
+        }
+
+    def update_demo_trade(
+        self,
+        db: Session,
+        trade_id: int,
+        *,
+        invalidation_price: float | None = None,
+        target_price: float | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        """Updates SL/TP/notes on an open demo trade for live auto-close management."""
+        trade = db.get(JournalTrade, trade_id)
+        if trade is None or not trade.is_demo:
+            raise ValueError(f"Posisi demo #{trade_id} tidak ditemukan.")
+        if trade.status != "OPEN":
+            raise ValueError(f"Posisi demo #{trade_id} sudah ditutup.")
+
+        if invalidation_price is not None:
+            if invalidation_price >= trade.entry_price and trade.side.upper() == "BUY":
+                raise ValueError("Stop Loss harus lebih rendah dari harga entry untuk posisi BUY.")
+            trade.invalidation_price = round(float(invalidation_price), 6)
+            trade.planned_risk_amount = round(
+                abs(trade.entry_price - trade.invalidation_price) * trade.quantity, 4
+            )
+        if target_price is not None:
+            if target_price <= trade.entry_price and trade.side.upper() == "BUY":
+                raise ValueError("Target Profit harus lebih tinggi dari harga entry untuk posisi BUY.")
+            trade.target_price = round(float(target_price), 6)
+        if notes is not None:
+            trade.notes = notes
+
+        db.commit()
+        db.refresh(trade)
+        return {
+            "trade": self.journal.enrich_trade(db, trade),
+            "summary": self.get_demo_summary(db),
+        }
+
+    def check_and_trigger_auto_close(
+        self,
+        db: Session,
+        *,
+        live_prices: dict[str, float] | None = None,
+        use_live_tickers: bool = False,
+    ) -> dict[str, Any]:
+        """Checks all open demo trades against live or latest closed prices and triggers SL/TP/Trailing."""
+        settings = self.get_demo_settings(db)
+        if not settings.get("auto_close_enabled", True):
+            return {
+                "auto_close_enabled": False,
+                "checked_count": 0,
+                "auto_closed_trades": [],
+                "trailing_updates": [],
+                "summary": self.get_demo_summary(db),
+            }
+
+        open_trades = db.scalars(
+            select(JournalTrade).where(
+                JournalTrade.is_demo.is_(True),
+                JournalTrade.status == "OPEN",
+            )
+        ).all()
+
+        trailing_pct = settings.get("trailing_stop_pct")
+        prices_map = live_prices or {}
+        auto_closed: list[dict[str, Any]] = []
+        trailing_updates: list[dict[str, Any]] = []
+
+        for tr in open_trades:
+            key = f"{tr.exchange}:{tr.symbol}"
+            current_px = prices_map.get(key) or prices_map.get(tr.symbol)
+            if (current_px is None or current_px <= 0) and use_live_tickers:
+                try:
+                    tk = self.live_market.get_live_ticker(
+                        db, exchange=tr.exchange, symbol=tr.symbol, live=True
+                    )
+                    if tk and tk.last_price > 0:
+                        current_px = tk.last_price
+                except Exception:
+                    current_px = None
+            if current_px is None or current_px <= 0:
+                current_px = self.journal.get_latest_price(
+                    db, exchange=tr.exchange, symbol=tr.symbol, timeframe=self.config.timeframe
+                )
+            if current_px is None or current_px <= 0:
+                continue
+
+            if trailing_pct is not None and float(trailing_pct) > 0 and current_px > tr.entry_price:
+                candidate_sl = round(current_px * (1.0 - float(trailing_pct) / 100.0), 6)
+                if tr.invalidation_price is None or candidate_sl > tr.invalidation_price:
+                    tr.invalidation_price = candidate_sl
+                    tr.planned_risk_amount = round(
+                        abs(tr.entry_price - candidate_sl) * tr.quantity, 4
+                    )
+                    db.commit()
+                    trailing_updates.append(
+                        {
+                            "trade_id": tr.id,
+                            "symbol": tr.symbol,
+                            "new_sl": candidate_sl,
+                            "mark_price": round(float(current_px), 6),
+                        }
+                    )
+
+            trigger_reason = ""
+            if tr.invalidation_price is not None and current_px <= tr.invalidation_price:
+                trigger_reason = "STOP_LOSS"
+            elif tr.target_price is not None and current_px >= tr.target_price:
+                trigger_reason = "TAKE_PROFIT"
+
+            if trigger_reason:
+                closed = self.journal.close_trade(
+                    db,
+                    tr.id,
+                    exit_price=float(current_px),
+                    auto_calculate_costs=True,
+                    notes=f"Auto-Close Live ({trigger_reason}) @ {current_px}",
+                )
+                auto_closed.append(
+                    {
+                        "trade_id": closed.id,
+                        "symbol": closed.symbol,
+                        "reason": trigger_reason,
+                        "exit_price": closed.exit_price,
+                        "realized_pnl": closed.realized_pnl,
+                    }
+                )
+
+        return {
+            "auto_close_enabled": True,
+            "checked_count": len(open_trades),
+            "auto_closed_trades": auto_closed,
+            "trailing_updates": trailing_updates,
+            "summary": self.get_demo_summary(db),
+        }
+
+    def review_demo_ticket(
+        self,
+        db: Session,
+        *,
+        exchange: str,
+        symbol: str,
+        timeframe: str = "15m",
+        order_type: str = "MARKET",
+        entry_price: float,
+        invalidation_price: float | None,
+        target_price: float | None,
+        quantity: float,
+        trailing_stop_pct: float | None = None,
+        include_llm: bool = True,
+    ) -> dict[str, Any]:
+        """Evaluates a prospective demo order ticket against risk rules & Gemini AI."""
+        summary = self.get_demo_summary(db)
+        usdt_idr_rate = float(summary["usdt_idr_rate"])
+        equity_idr = float(summary["total_equity_idr"])
+        cash_idr = float(summary["cash_idr"])
+
+        quote_asset = symbol.split("/")[1].upper() if "/" in symbol else "IDR"
+        is_idr = quote_asset == "IDR"
+        fee_rate, tax_rate = self.journal._default_fee_tax_rates(exchange)
+        one_side_cost = fee_rate + tax_rate
+        break_even_price = round(
+            entry_price * (1.0 + one_side_cost) / max(1.0 - one_side_cost, 0.01),
+            6,
+        )
+
+        notional_quote = entry_price * quantity
+        notional_idr = notional_quote if is_idr else (notional_quote * usdt_idr_rate)
+        notional_usd = (notional_quote / usdt_idr_rate) if is_idr else notional_quote
+        est_cost_quote = notional_quote * one_side_cost
+        total_entry_cost_idr = notional_idr * (1.0 + one_side_cost)
+        cash_sufficient = total_entry_cost_idr <= cash_idr * 1.005
+
+        stop_dist_quote = (
+            max(0.0, entry_price - invalidation_price)
+            if invalidation_price is not None
+            else 0.0
+        )
+        reward_dist_quote = (
+            max(0.0, target_price - entry_price)
+            if target_price is not None
+            else 0.0
+        )
+        max_loss_quote = stop_dist_quote * quantity + (est_cost_quote * 2)
+        max_loss_idr = max_loss_quote if is_idr else (max_loss_quote * usdt_idr_rate)
+        risk_pct_of_equity = round((max_loss_idr / max(equity_idr, 1.0)) * 100.0, 2)
+        allocation_pct = round((notional_idr / max(equity_idr, 1.0)) * 100.0, 2)
+        rr = (
+            round(reward_dist_quote / stop_dist_quote, 2)
+            if stop_dist_quote > 0 and reward_dist_quote > 0
+            else 0.0
+        )
+        tp_above_break_even = bool(target_price is not None and target_price > break_even_price)
+
+        market_verdict = "WATCH_WAIT"
+        market_score = 0
+        market_regime = "SIDEWAYS"
+        ma200_locked = False
+        stop_atr_multiple: float | None = None
+        try:
+            adv = RealtimeAdvisorService(config=self.config).analyze(
+                db,
+                exchange=exchange,
+                symbol=symbol,
+                timeframe=timeframe,
+                live=False,
+                include_llm=False,
+            )
+            market_verdict = str(adv["verdict"])
+            market_score = int(adv["readiness_score"])
+            market_regime = str(adv["regime"])
+            ma200_locked = bool(adv["trade_plan"].get("ma200_locked", False))
+            atr = adv["latest_indicators"].get("atr_14")
+            if atr and float(atr) > 0 and stop_dist_quote > 0:
+                stop_atr_multiple = round(stop_dist_quote / float(atr), 2)
+        except Exception:
+            pass
+
+        facts = {
+            "exchange": exchange,
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "order_type": order_type,
+            "entry_price": entry_price,
+            "invalidation_price": invalidation_price,
+            "target_price": target_price,
+            "break_even_price": break_even_price,
+            "quantity": quantity,
+            "notional_idr": round(notional_idr, 2),
+            "notional_usd": round(notional_usd, 2),
+            "allocation_pct": allocation_pct,
+            "risk_pct_of_equity": risk_pct_of_equity,
+            "risk_reward_ratio": rr,
+            "stop_atr_multiple": stop_atr_multiple,
+            "tp_above_break_even": tp_above_break_even,
+            "cash_sufficient": cash_sufficient,
+            "trailing_stop_pct": trailing_stop_pct,
+            "regime": market_regime,
+            "market_verdict": market_verdict,
+            "readiness_score": market_score,
+            "ma200_locked": ma200_locked,
+        }
+
+        llm = LLMClient()
+        review = (
+            llm.review_demo_ticket(db, ticket_facts=facts)
+            if include_llm
+            else llm._deterministic_demo_ticket_review(facts)
+        )
+        return {
+            **review.model_dump(),
+            "metrics": facts,
+            "market_verdict": market_verdict,
+            "market_readiness_score": market_score,
+            "market_regime": market_regime,
         }
 
     def close_demo_position(
@@ -436,6 +847,10 @@ class DemoSimulatorService:
         }
         mean_drift, vol_sigma = drift_map.get(scenario.lower(), (0.0008, 0.0045))
 
+        settings = self.get_demo_settings(db)
+        auto_close_on = bool(settings.get("auto_close_enabled", True))
+        trailing_pct = settings.get("trailing_stop_pct")
+
         for asset in assets:
             latest_candle = db.scalar(
                 select(Candle)
@@ -486,43 +901,57 @@ class DemoSimulatorService:
                 generated_bars.append(dto)
                 cur_close = c
 
-                # Check open demo positions on this asset for SL / TP trigger
-                open_demos = db.scalars(
-                    select(JournalTrade).where(
-                        JournalTrade.is_demo.is_(True),
-                        JournalTrade.status == "OPEN",
-                        JournalTrade.exchange == asset.exchange,
-                        JournalTrade.symbol == asset.symbol,
-                    )
-                ).all()
-                for tr in open_demos:
-                    trigger_px: float | None = None
-                    reason = ""
-                    if tr.invalidation_price is not None and dto.low <= tr.invalidation_price:
-                        trigger_px = tr.invalidation_price
-                        reason = "STOP_LOSS"
-                    elif tr.target_price is not None and dto.high >= tr.target_price:
-                        trigger_px = tr.target_price
-                        reason = "TAKE_PROFIT"
+                # Check open demo positions on this asset for Trailing Stop & SL / TP trigger
+                if auto_close_on:
+                    open_demos = db.scalars(
+                        select(JournalTrade).where(
+                            JournalTrade.is_demo.is_(True),
+                            JournalTrade.status == "OPEN",
+                            JournalTrade.exchange == asset.exchange,
+                            JournalTrade.symbol == asset.symbol,
+                        )
+                    ).all()
+                    for tr in open_demos:
+                        if (
+                            trailing_pct is not None
+                            and float(trailing_pct) > 0
+                            and dto.high > tr.entry_price
+                        ):
+                            cand_sl = round(dto.high * (1.0 - float(trailing_pct) / 100.0), 6)
+                            if tr.invalidation_price is None or cand_sl > tr.invalidation_price:
+                                tr.invalidation_price = cand_sl
+                                tr.planned_risk_amount = round(
+                                    abs(tr.entry_price - cand_sl) * tr.quantity, 4
+                                )
+                                db.commit()
 
-                    if trigger_px is not None:
-                        closed = self.journal.close_trade(
-                            db,
-                            tr.id,
-                            exit_price=trigger_px,
-                            auto_calculate_costs=True,
-                            notes=f"Auto-close simulasi ({reason}) @ {trigger_px}",
-                            exit_time=cur_time,
-                        )
-                        auto_closed.append(
-                            {
-                                "trade_id": closed.id,
-                                "symbol": closed.symbol,
-                                "reason": reason,
-                                "exit_price": closed.exit_price,
-                                "realized_pnl": closed.realized_pnl,
-                            }
-                        )
+                        trigger_px: float | None = None
+                        reason = ""
+                        if tr.invalidation_price is not None and dto.low <= tr.invalidation_price:
+                            trigger_px = tr.invalidation_price
+                            reason = "STOP_LOSS"
+                        elif tr.target_price is not None and dto.high >= tr.target_price:
+                            trigger_px = tr.target_price
+                            reason = "TAKE_PROFIT"
+
+                        if trigger_px is not None:
+                            closed = self.journal.close_trade(
+                                db,
+                                tr.id,
+                                exit_price=trigger_px,
+                                auto_calculate_costs=True,
+                                notes=f"Auto-close simulasi ({reason}) @ {trigger_px}",
+                                exit_time=cur_time,
+                            )
+                            auto_closed.append(
+                                {
+                                    "trade_id": closed.id,
+                                    "symbol": closed.symbol,
+                                    "reason": reason,
+                                    "exit_price": closed.exit_price,
+                                    "realized_pnl": closed.realized_pnl,
+                                }
+                            )
 
             upsert_candles(db, generated_bars)
             chg_pct = ((cur_close - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0
@@ -594,8 +1023,14 @@ class DemoSimulatorService:
         *,
         initial_capital_idr: float | None = None,
     ) -> dict[str, Any]:
+        settings = self.get_demo_settings(db)
+        cap = (
+            float(initial_capital_idr)
+            if initial_capital_idr is not None
+            else float(settings["initial_capital_idr"])
+        )
         metrics = self.journal.compute_portfolio_metrics(
-            db, initial_capital_idr=initial_capital_idr, is_demo=True
+            db, initial_capital_idr=cap, is_demo=True
         )
         demo_trades = db.scalars(
             select(JournalTrade)
@@ -605,6 +1040,8 @@ class DemoSimulatorService:
         enriched = [self.journal.enrich_trade(db, tr) for tr in demo_trades]
         return {
             **metrics,
+            "usdt_idr_rate": round(self.get_usdt_idr_rate(db), 2),
+            "settings": settings,
             "open_trades": [t for t in enriched if t["status"] == "OPEN"],
             "closed_trades": [t for t in enriched if t["status"] == "CLOSED"],
         }
@@ -614,7 +1051,15 @@ class DemoSimulatorService:
         db: Session,
         *,
         initial_capital_idr: float | None = None,
+        initial_capital_usd: float | None = None,
     ) -> dict[str, Any]:
+        if initial_capital_idr is not None or initial_capital_usd is not None:
+            return self.update_demo_settings(
+                db,
+                initial_capital_idr=initial_capital_idr,
+                initial_capital_usd=initial_capital_usd,
+                reset_trades=True,
+            )
         db.execute(delete(JournalTrade).where(JournalTrade.is_demo.is_(True)))
         db.commit()
-        return self.get_demo_summary(db, initial_capital_idr=initial_capital_idr)
+        return self.get_demo_summary(db)

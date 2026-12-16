@@ -78,5 +78,97 @@ def test_demo_trading_full_lifecycle(monkeypatch) -> None:
         with TestingSession() as db:
             real_count = db.query(JournalTrade).filter(JournalTrade.is_demo.is_(False)).count()
             assert real_count >= 1
+
+        # 6) Custom virtual balance in USD + display currency + auto-close settings
+        r_settings = client.put(
+            "/api/demo/settings",
+            json={
+                "initial_capital_usd": 1000.0,
+                "display_currency": "DUAL",
+                "auto_close_enabled": True,
+                "trailing_stop_pct": 2.0,
+                "reset_trades": True,
+            },
+        )
+        assert r_settings.status_code == 200
+        s_body = r_settings.json()
+        assert s_body["settings"]["display_currency"] == "DUAL"
+        assert s_body["settings"]["trailing_stop_pct"] == 2.0
+        assert s_body["usdt_idr_rate"] > 1_000
+        assert abs(s_body["initial_capital_idr"] - 1000.0 * s_body["usdt_idr_rate"]) < 10.0
+
+        # 7) Cash sufficiency guardrail rejects oversized order
+        r_oversized = client.post(
+            "/api/demo/open",
+            json={
+                "exchange": "indodax",
+                "symbol": "BTC/IDR",
+                "notional_usd": 5000.0,
+            },
+        )
+        assert r_oversized.status_code == 400
+
+        # 8) Open using notional_idr & LIMIT order, then review ticket with AI fallback
+        r_limit = client.post(
+            "/api/demo/open",
+            json={
+                "exchange": "indodax",
+                "symbol": "BTC/IDR",
+                "order_type": "LIMIT",
+                "entry_price": 1_500_000_000.0,
+                "notional_idr": 3_000_000.0,
+                "invalidation_price": 1_450_000_000.0,
+                "target_price": 1_600_000_000.0,
+            },
+        )
+        assert r_limit.status_code == 200
+        lim_trade = r_limit.json()["trade"]
+        assert lim_trade["notes"].startswith("[LIMIT]")
+
+        r_review = client.post(
+            "/api/demo/review-ticket",
+            json={
+                "exchange": "indodax",
+                "symbol": "BTC/IDR",
+                "order_type": "LIMIT",
+                "entry_price": 1_500_000_000.0,
+                "invalidation_price": 1_450_000_000.0,
+                "target_price": 1_600_000_000.0,
+                "quantity": 0.002,
+                "include_llm": True,
+            },
+        )
+        assert r_review.status_code == 200
+        rev = r_review.json()
+        assert rev["grade"] in {"A", "B", "C", "D"}
+        assert rev["verdict"] in {"LAYAK_UJI", "REVISI_DULU", "RISIKO_TINGGI"}
+        assert rev["metrics"]["cash_sufficient"] is True
+
+        # 9) Inline SL/TP update + Trailing Stop ratchet + Live Auto-Close trigger
+        r_patch = client.patch(
+            f"/api/demo/trades/{lim_trade['id']}",
+            json={"invalidation_price": 1_470_000_000.0, "target_price": 1_580_000_000.0},
+        )
+        assert r_patch.status_code == 200
+        assert r_patch.json()["trade"]["invalidation_price"] == 1_470_000_000.0
+
+        # Price moves up to 1.54B -> trailing SL (2%) ratchets up to 1_509_200_000 without closing
+        r_trail = client.post(
+            "/api/demo/check-auto-close",
+            json={"live_prices": {"indodax:BTC/IDR": 1_540_000_000.0}},
+        )
+        assert r_trail.status_code == 200
+        assert len(r_trail.json()["trailing_updates"]) == 1
+        assert r_trail.json()["auto_closed_trades"] == []
+
+        # Price hits TP 1.59B -> auto-closes as TAKE_PROFIT
+        r_tp = client.post(
+            "/api/demo/check-auto-close",
+            json={"live_prices": {"indodax:BTC/IDR": 1_590_000_000.0}},
+        )
+        assert r_tp.status_code == 200
+        closed_items = r_tp.json()["auto_closed_trades"]
+        assert len(closed_items) == 1
+        assert closed_items[0]["reason"] == "TAKE_PROFIT"
     finally:
         get_settings.cache_clear()

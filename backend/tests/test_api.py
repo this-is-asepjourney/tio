@@ -78,6 +78,24 @@ def test_api_end_to_end_flow(monkeypatch) -> None:
         assert r_bt.status_code == 200
         assert "metrics" in r_bt.json()
 
+        r_bt_1h = client.post(
+            "/api/backtest/run",
+            json={
+                "strategy_slug": "trend_donchian_ma",
+                "exchange": "indodax",
+                "symbol": "BTC/IDR",
+                "timeframe": "1h",
+                "run_walk_forward": False,
+            },
+        )
+        assert r_bt_1h.status_code == 200
+        assert r_bt_1h.json()["timeframe"] == "1h"
+
+        r_port = client.get("/api/portfolio/summary")
+        assert r_port.status_code == 200
+        assert "usdt_idr_rate" in r_port.json()
+        assert r_port.json()["usdt_idr_rate"] > 1_000
+
         r_trade = client.post(
             "/api/journal/trades",
             json={

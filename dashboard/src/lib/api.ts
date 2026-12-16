@@ -24,6 +24,28 @@ export interface Asset {
   is_active: boolean;
 }
 
+export interface MarketCatalogItem {
+  exchange: "indodax" | "tokocrypto";
+  symbol: string;
+  base_asset: string;
+  quote_asset: string;
+  exchange_symbol: string;
+  sector: string;
+  description: string;
+  in_watchlist: boolean;
+}
+
+export interface MarketCatalogResponse {
+  total_available: number;
+  source: "live" | "fallback";
+  items: MarketCatalogItem[];
+}
+
+export interface AssetCreateResponse {
+  asset: Asset;
+  candles_backfilled: number;
+}
+
 export const TIMEFRAME_OPTIONS = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
 export type TimeframeOption = (typeof TIMEFRAME_OPTIONS)[number];
 
@@ -376,6 +398,7 @@ export interface PortfolioSummary {
   drawdown_pct: number;
   holdings: Record<string, number>;
   warnings: string[];
+  usdt_idr_rate?: number;
 }
 
 export interface NewsItem {

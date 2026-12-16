@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -13,6 +15,72 @@ from tio.collector.base import (
     timeframe_to_indodax_tf,
     timeframe_to_seconds,
 )
+
+_INDODAX_PAIRS_LOCK = threading.Lock()
+_INDODAX_PAIRS_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_PAIRS_CACHE_TTL = 600.0
+
+_SECTOR_MAP: dict[str, str] = {
+    "BTC": "Layer-1",
+    "ETH": "Layer-1",
+    "SOL": "Layer-1",
+    "BNB": "Layer-1",
+    "AVAX": "Layer-1",
+    "XRP": "Layer-1",
+    "ADA": "Layer-1",
+    "SUI": "Layer-1",
+    "TON": "Layer-1",
+    "NEAR": "Layer-1",
+    "DOT": "Layer-1",
+    "TRX": "Layer-1",
+    "APT": "Layer-1",
+    "ATOM": "Layer-1",
+    "SEI": "Layer-1",
+    "LTC": "Layer-1",
+    "BCH": "Layer-1",
+    "XLM": "Layer-1",
+    "ARB": "Layer-2",
+    "OP": "Layer-2",
+    "POL": "Layer-2",
+    "MATIC": "Layer-2",
+    "STRK": "Layer-2",
+    "ZK": "Layer-2",
+    "MNT": "Layer-2",
+    "IMX": "Layer-2",
+    "LINK": "DeFi",
+    "UNI": "DeFi",
+    "AAVE": "DeFi",
+    "MKR": "DeFi",
+    "CRV": "DeFi",
+    "LDO": "DeFi",
+    "PENDLE": "DeFi",
+    "ENA": "DeFi",
+    "INJ": "DeFi",
+    "SHIB": "Meme",
+    "DOGE": "Meme",
+    "PEPE": "Meme",
+    "BONK": "Meme",
+    "WIF": "Meme",
+    "FLOKI": "Meme",
+    "BOME": "Meme",
+    "PENGU": "Meme",
+    "RENDER": "AI/Infra",
+    "RNDR": "AI/Infra",
+    "FET": "AI/Infra",
+    "TAO": "AI/Infra",
+    "WLD": "AI/Infra",
+    "ARKM": "AI/Infra",
+    "GRT": "AI/Infra",
+    "FIL": "AI/Infra",
+    "USDT": "Stablecoin",
+    "USDC": "Stablecoin",
+    "DAI": "Stablecoin",
+    "FDUSD": "Stablecoin",
+}
+
+
+def infer_crypto_sector(base_asset: str) -> str:
+    return _SECTOR_MAP.get((base_asset or "").strip().upper(), "Altcoin")
 
 
 def parse_indodax_history_payload(
@@ -200,3 +268,45 @@ class IndodaxPublicClient:
         resp.raise_for_status()
         data = resp.json()
         return parse_indodax_ticker_payload(data, symbol=symbol)
+
+    def fetch_available_pairs(self) -> list[dict[str, Any]]:
+        """Fetches all available spot trading pairs from Indodax public /api/pairs (cached 10m)."""
+        global _INDODAX_PAIRS_CACHE
+        now_mono = time.monotonic()
+        with _INDODAX_PAIRS_LOCK:
+            if _INDODAX_PAIRS_CACHE is not None and (now_mono - _INDODAX_PAIRS_CACHE[0]) < _PAIRS_CACHE_TTL:
+                return _INDODAX_PAIRS_CACHE[1]
+
+        url = f"{self.BASE_URL}/api/pairs"
+        if self._client is not None:
+            resp = self._client.get(url, timeout=self._timeout)
+        else:
+            with httpx.Client(timeout=self._timeout) as client:
+                resp = client.get(url, timeout=self._timeout)
+        resp.raise_for_status()
+        raw = resp.json()
+        if not isinstance(raw, list):
+            return []
+
+        items: list[dict[str, Any]] = []
+        for p in raw:
+            base = str(p.get("traded_currency_unit") or p.get("traded_currency") or "").strip().upper()
+            quote = str(p.get("base_currency") or "idr").strip().upper()
+            ex_sym = str(p.get("id") or "").strip().lower()
+            if not base or not ex_sym:
+                continue
+            items.append(
+                {
+                    "exchange": "indodax",
+                    "symbol": f"{base}/{quote}",
+                    "base_asset": base,
+                    "quote_asset": quote,
+                    "exchange_symbol": ex_sym,
+                    "sector": infer_crypto_sector(base),
+                    "description": str(p.get("description") or f"{base}/{quote}"),
+                }
+            )
+        items.sort(key=lambda x: (x["quote_asset"] != "IDR", x["base_asset"]))
+        with _INDODAX_PAIRS_LOCK:
+            _INDODAX_PAIRS_CACHE = (now_mono, items)
+        return items

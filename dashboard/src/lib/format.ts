@@ -87,16 +87,20 @@ export function formatCurrency(
         body = formatLocale(abs, "id-ID", 0, 0);
       } else if (abs >= 1) {
         body = formatLocale(abs, "id-ID", 0, 2);
+      } else if (abs >= 0.01) {
+        body = formatLocale(abs, "id-ID", 0, 6);
       } else {
-        body = formatLocale(abs, "id-ID", 0, 4);
+        body = formatLocale(abs, "id-ID", 0, 8);
       }
     } else {
       if (abs >= 1_000) {
         body = formatLocale(abs, "id-ID", 0, 0);
       } else if (abs >= 1) {
         body = formatLocale(abs, "id-ID", 0, 2);
+      } else if (abs >= 0.01) {
+        body = formatLocale(abs, "id-ID", 0, 6);
       } else {
-        body = formatLocale(abs, "id-ID", 0, 4);
+        body = formatLocale(abs, "id-ID", 0, 8);
       }
     }
 
@@ -115,8 +119,10 @@ export function formatCurrency(
     body = formatLocale(abs, "en-US", trimZeros ? 0 : 2, 2);
   } else if (abs >= 1) {
     body = formatLocale(abs, "en-US", trimZeros ? 0 : 2, 4);
-  } else if (abs > 0) {
+  } else if (abs >= 0.01) {
     body = formatLocale(abs, "en-US", 0, 6);
+  } else if (abs > 0) {
+    body = formatLocale(abs, "en-US", 0, 8);
   } else {
     body = formatLocale(0, "en-US", trimZeros ? 0 : 2, 2);
   }
@@ -161,7 +167,13 @@ export function formatChartPrice(val: number, symbol?: string): string {
     if (abs >= 1_000) {
       return `${sign}${formatLocale(abs, "id-ID", 0, 0)}`;
     }
-    return `${sign}${formatLocale(abs, "id-ID", 0, 2)}`;
+    if (abs >= 1) {
+      return `${sign}${formatLocale(abs, "id-ID", 0, 2)}`;
+    }
+    if (abs >= 0.01) {
+      return `${sign}${formatLocale(abs, "id-ID", 0, 6)}`;
+    }
+    return `${sign}${formatLocale(abs, "id-ID", 0, 8)}`;
   }
 
   // USDT / USD
@@ -183,7 +195,10 @@ export function formatChartPrice(val: number, symbol?: string): string {
   if (abs >= 1) {
     return `${sign}${formatLocale(abs, "en-US", 2, 4)}`;
   }
-  return `${sign}${formatLocale(abs, "en-US", 0, 6)}`;
+  if (abs >= 0.01) {
+    return `${sign}${formatLocale(abs, "en-US", 0, 6)}`;
+  }
+  return `${sign}${formatLocale(abs, "en-US", 0, 8)}`;
 }
 
 export function formatCoin(
@@ -237,11 +252,13 @@ export function roundPriceForPreset(price: number, quote = "IDR"): number {
   if (q === "IDR") {
     if (price >= 1_000) return Math.round(price);
     if (price >= 1) return Number(price.toFixed(2));
-    return Number(price.toFixed(4));
+    if (price >= 0.01) return Number(price.toFixed(6));
+    return Number(price.toFixed(8));
   }
   if (price >= 10) return Number(price.toFixed(2));
   if (price >= 1) return Number(price.toFixed(4));
-  return Number(price.toFixed(6));
+  if (price >= 0.01) return Number(price.toFixed(6));
+  return Number(price.toFixed(8));
 }
 
 export type NumericInputMode = "IDR" | "USDT" | "COIN";

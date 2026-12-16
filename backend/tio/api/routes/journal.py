@@ -7,8 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tio.api.schemas import JournalTradeClose, JournalTradeCreate, JournalTradeOut
-from tio.db.models import JournalTrade, NewsItem, PortfolioSnapshot
+from tio.db.models import JournalTrade, NewsItem
 from tio.db.session import get_db
+from tio.demo.service import DemoSimulatorService
 from tio.journal.service import JournalService
 from tio.research.brief import DailyBriefService
 
@@ -49,7 +50,8 @@ def create_journal_trade(
         emotions_tag=payload.emotions_tag,
         notes=payload.notes,
     )
-    svc.compute_portfolio_snapshot(db, is_demo=payload.is_demo)
+    if not payload.is_demo:
+        svc.compute_portfolio_snapshot(db, is_demo=False)
     return svc.enrich_trade(db, trade)
 
 
@@ -71,29 +73,28 @@ def close_journal_trade(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    svc.compute_portfolio_snapshot(db, is_demo=trade.is_demo)
+    if not trade.is_demo:
+        svc.compute_portfolio_snapshot(db, is_demo=False)
     return svc.enrich_trade(db, trade)
 
 
 @router.get("/portfolio/summary")
 def get_portfolio_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
-    snap = db.scalar(
-        select(PortfolioSnapshot).order_by(PortfolioSnapshot.snapshot_time.desc()).limit(1)
-    )
-    if snap is None:
-        snap = JournalService().compute_portfolio_snapshot(db)
+    metrics = JournalService().compute_portfolio_metrics(db, is_demo=False)
+    rate = round(DemoSimulatorService().get_usdt_idr_rate(db), 2)
     return {
-        "snapshot_time": snap.snapshot_time,
-        "total_equity_idr": snap.total_equity_idr,
-        "cash_idr": snap.cash_idr,
-        "open_positions_count": snap.open_positions_count,
-        "open_exposure_pct": snap.open_exposure_pct,
-        "daily_pnl_idr": snap.daily_pnl_idr,
-        "daily_pnl_pct": snap.daily_pnl_pct,
-        "peak_equity_idr": snap.peak_equity_idr,
-        "drawdown_pct": snap.drawdown_pct,
-        "holdings": snap.holdings_json,
-        "warnings": snap.warnings_json,
+        "snapshot_time": metrics["snapshot_time"],
+        "total_equity_idr": metrics["total_equity_idr"],
+        "cash_idr": metrics["cash_idr"],
+        "open_positions_count": metrics["open_positions_count"],
+        "open_exposure_pct": metrics["open_exposure_pct"],
+        "daily_pnl_idr": metrics["daily_pnl_idr"],
+        "daily_pnl_pct": metrics["daily_pnl_pct"],
+        "peak_equity_idr": metrics["peak_equity_idr"],
+        "drawdown_pct": metrics["drawdown_pct"],
+        "holdings": metrics["holdings"],
+        "warnings": metrics["warnings"],
+        "usdt_idr_rate": rate,
     }
 
 

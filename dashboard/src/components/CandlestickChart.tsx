@@ -224,7 +224,15 @@ export function CandlestickChart({
     const { quote } = parsePair(symbol);
     const latestClose = candles[candles.length - 1]?.close ?? 0;
     const minMove =
-      quote === "IDR" && latestClose >= 1000 ? 1 : latestClose >= 10 ? 0.01 : 0.0001;
+      latestClose > 0 && latestClose < 0.001
+        ? 0.00000001
+        : latestClose > 0 && latestClose < 1
+        ? 0.000001
+        : quote === "IDR" && latestClose >= 1000
+        ? 1
+        : latestClose >= 10
+        ? 0.01
+        : 0.0001;
     const chartPriceFormatter = (p: number) => formatChartPrice(p, symbol);
     const customPriceFormat = {
       type: "custom" as const,

@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime
 from typing import Any
 
 from tio.collector.base import CandleDTO, OrderBookSnapshot, TickerDTO, is_candle_closed
+from tio.collector.indodax import infer_crypto_sector
+
+_TOKO_PAIRS_LOCK = threading.Lock()
+_TOKO_PAIRS_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_TOKO_CACHE_TTL = 600.0
 
 
 def parse_ccxt_ohlcv(
@@ -141,3 +148,40 @@ class TokocryptoPublicClient:
             updated_at=updated_at,
             source="live",
         )
+
+    def fetch_available_pairs(self) -> list[dict[str, Any]]:
+        """Fetches active spot markets from Tokocrypto via CCXT public API (cached 10m)."""
+        global _TOKO_PAIRS_CACHE
+        now_mono = time.monotonic()
+        with _TOKO_PAIRS_LOCK:
+            if _TOKO_PAIRS_CACHE is not None and (now_mono - _TOKO_PAIRS_CACHE[0]) < _TOKO_CACHE_TTL:
+                return _TOKO_PAIRS_CACHE[1]
+
+        markets = self._get_exchange().load_markets()
+        items: list[dict[str, Any]] = []
+        for sym, m in markets.items():
+            if not isinstance(m, dict):
+                continue
+            if m.get("active") is False:
+                continue
+            if m.get("spot") is False:
+                continue
+            base = str(m.get("base") or "").strip().upper()
+            quote = str(m.get("quote") or "").strip().upper()
+            if not base or quote not in {"USDT", "IDR", "BIDR"}:
+                continue
+            items.append(
+                {
+                    "exchange": "tokocrypto",
+                    "symbol": str(sym),
+                    "base_asset": base,
+                    "quote_asset": quote,
+                    "exchange_symbol": str(m.get("symbol") or sym),
+                    "sector": infer_crypto_sector(base),
+                    "description": f"{base}/{quote} (Tokocrypto Spot)",
+                }
+            )
+        items.sort(key=lambda x: (x["quote_asset"] != "USDT", x["base_asset"]))
+        with _TOKO_PAIRS_LOCK:
+            _TOKO_PAIRS_CACHE = (now_mono, items)
+        return items

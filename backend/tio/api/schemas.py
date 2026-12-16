@@ -6,6 +6,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+class AssetCreateRequest(BaseModel):
+    exchange: Literal["indodax", "tokocrypto"] = "indodax"
+    symbol: str = Field(min_length=3, max_length=32)
+    exchange_symbol: str | None = None
+    sector: str | None = None
+    backfill: bool = True
+
+
 class AssetOut(BaseModel):
     id: int
     exchange: str

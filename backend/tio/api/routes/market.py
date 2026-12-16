@@ -16,6 +16,7 @@ from tio.analysis.indicators import compute_indicators, extract_latest_snapshot
 from tio.analysis.regime import classify_regime
 from tio.api.schemas import (
     AskAdvisorRequest,
+    AssetCreateRequest,
     AssetOut,
     CandlesResponse,
     CandleWithIndicatorsOut,
@@ -23,7 +24,10 @@ from tio.api.schemas import (
 )
 from tio.collector.base import SUPPORTED_TIMEFRAMES, TickerDTO, timeframe_to_seconds
 from tio.collector.health import check_db_candle_health
+from tio.collector.indodax import IndodaxPublicClient, infer_crypto_sector
 from tio.collector.live import LiveMarketService
+from tio.collector.service import CollectorService
+from tio.collector.tokocrypto import TokocryptoPublicClient
 from tio.config import load_app_config
 from tio.db.models import Asset, SystemLog
 from tio.db.session import SessionLocal, get_db
@@ -115,9 +119,221 @@ def trigger_collector_run() -> dict[str, Any]:
     return run_collector_cycle(backfill_if_empty=True)
 
 
+_EXTENDED_OFFLINE_PAIRS: list[tuple[str, str, str]] = [
+    ("indodax", "BONK/IDR", "bonkidr"),
+    ("indodax", "WIF/IDR", "wifidr"),
+    ("indodax", "FET/IDR", "fetidr"),
+    ("indodax", "INJ/IDR", "injidr"),
+    ("indodax", "NEAR/IDR", "nearidr"),
+    ("indodax", "DOT/IDR", "dotidr"),
+    ("indodax", "UNI/IDR", "uniidr"),
+    ("indodax", "FIL/IDR", "filidr"),
+    ("indodax", "TRX/IDR", "trxidr"),
+    ("indodax", "LTC/IDR", "ltcidr"),
+    ("indodax", "BCH/IDR", "bchidr"),
+    ("indodax", "XLM/IDR", "xlmidr"),
+    ("tokocrypto", "ADA/USDT", "ADA/USDT"),
+    ("tokocrypto", "SUI/USDT", "SUI/USDT"),
+    ("tokocrypto", "TON/USDT", "TON/USDT"),
+    ("tokocrypto", "PEPE/USDT", "PEPE/USDT"),
+    ("tokocrypto", "ARB/USDT", "ARB/USDT"),
+    ("tokocrypto", "OP/USDT", "OP/USDT"),
+    ("tokocrypto", "LINK/USDT", "LINK/USDT"),
+    ("tokocrypto", "NEAR/USDT", "NEAR/USDT"),
+    ("tokocrypto", "RENDER/USDT", "RENDER/USDT"),
+]
+
+
+def _fallback_catalog_items() -> list[dict[str, Any]]:
+    cfg = load_app_config()
+    seen: set[tuple[str, str]] = set()
+    items: list[dict[str, Any]] = []
+    for w in cfg.watchlist:
+        key = (w.exchange, w.symbol)
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(
+            {
+                "exchange": w.exchange,
+                "symbol": w.symbol,
+                "base_asset": w.base_asset,
+                "quote_asset": w.quote_asset,
+                "exchange_symbol": w.exchange_symbol,
+                "sector": w.sector,
+                "description": f"{w.base_asset}/{w.quote_asset} ({w.exchange.upper()})",
+            }
+        )
+    for exch, sym, ex_sym in _EXTENDED_OFFLINE_PAIRS:
+        if (exch, sym) in seen:
+            continue
+        seen.add((exch, sym))
+        base, quote = sym.split("/", 1)
+        items.append(
+            {
+                "exchange": exch,
+                "symbol": sym,
+                "base_asset": base,
+                "quote_asset": quote,
+                "exchange_symbol": ex_sym,
+                "sector": infer_crypto_sector(base),
+                "description": f"{base}/{quote} ({exch.upper()})",
+            }
+        )
+    return items
+
+
 @router.get("/assets", response_model=list[AssetOut])
 def list_assets(db: Session = Depends(get_db)) -> list[Asset]:
-    return list(db.scalars(select(Asset).order_by(Asset.exchange, Asset.symbol)).all())
+    return list(
+        db.scalars(
+            select(Asset)
+            .where(Asset.is_active.is_(True))
+            .order_by(Asset.exchange, Asset.symbol)
+        ).all()
+    )
+
+
+@router.get("/markets/catalog")
+def get_markets_catalog(
+    exchange: str = Query(default="all"),
+    q: str = Query(default=""),
+    quote: str = Query(default=""),
+    sector: str = Query(default=""),
+    live: bool = Query(default=True),
+    limit: int = Query(default=60, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    ex_filter = exchange.strip().lower()
+    raw_items: list[dict[str, Any]] = []
+    source = "fallback"
+
+    if live:
+        if ex_filter in {"all", "indodax"}:
+            try:
+                raw_items.extend(IndodaxPublicClient(timeout_seconds=10.0).fetch_available_pairs())
+                source = "live"
+            except Exception:
+                pass
+        if ex_filter in {"all", "tokocrypto"}:
+            try:
+                raw_items.extend(TokocryptoPublicClient().fetch_available_pairs())
+                source = "live"
+            except Exception:
+                pass
+
+    if not raw_items:
+        raw_items = _fallback_catalog_items()
+        if ex_filter in {"indodax", "tokocrypto"}:
+            raw_items = [it for it in raw_items if it["exchange"] == ex_filter]
+
+    active_keys = {
+        (a.exchange, a.symbol)
+        for a in db.scalars(select(Asset).where(Asset.is_active.is_(True))).all()
+    }
+
+    q_norm = q.strip().lower()
+    quote_norm = quote.strip().upper()
+    sector_norm = sector.strip().lower()
+
+    filtered: list[dict[str, Any]] = []
+    for it in raw_items:
+        if quote_norm and it["quote_asset"].upper() != quote_norm:
+            continue
+        if sector_norm and it["sector"].lower() != sector_norm:
+            continue
+        if q_norm:
+            hay = f"{it['symbol']} {it['base_asset']} {it['sector']} {it['description']}".lower()
+            if q_norm not in hay:
+                continue
+        filtered.append(
+            {
+                **it,
+                "in_watchlist": (it["exchange"], it["symbol"]) in active_keys,
+            }
+        )
+
+    return {
+        "total_available": len(filtered),
+        "source": source,
+        "items": filtered[:limit],
+    }
+
+
+@router.post("/assets")
+def add_asset_to_watchlist(
+    payload: AssetCreateRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    raw_sym = payload.symbol.strip().upper()
+    if "/" not in raw_sym:
+        raw_sym = f"{raw_sym}/{'IDR' if payload.exchange == 'indodax' else 'USDT'}"
+    parts = raw_sym.split("/", 1)
+    base_asset = parts[0].strip()
+    quote_asset = parts[1].strip()
+    symbol = f"{base_asset}/{quote_asset}"
+
+    ex_symbol = (payload.exchange_symbol or "").strip()
+    if not ex_symbol:
+        ex_symbol = (
+            f"{base_asset}{quote_asset}".lower() if payload.exchange == "indodax" else symbol
+        )
+    sector = (payload.sector or "").strip() or infer_crypto_sector(base_asset)
+
+    asset = db.scalar(
+        select(Asset).where(Asset.exchange == payload.exchange, Asset.symbol == symbol)
+    )
+    if asset is None:
+        asset = Asset(
+            exchange=payload.exchange,
+            symbol=symbol,
+            base_asset=base_asset,
+            quote_asset=quote_asset,
+            exchange_symbol=ex_symbol,
+            sector=sector,
+            is_active=True,
+        )
+        db.add(asset)
+    else:
+        asset.exchange_symbol = ex_symbol
+        asset.sector = sector
+        asset.is_active = True
+    db.commit()
+    db.refresh(asset)
+
+    candles_backfilled = 0
+    if payload.backfill:
+        try:
+            candles_backfilled = CollectorService().backfill_asset(db, asset, bars=200)
+        except Exception:
+            candles_backfilled = 0
+
+    return {
+        "asset": AssetOut(
+            id=asset.id,
+            exchange=asset.exchange,
+            symbol=asset.symbol,
+            base_asset=asset.base_asset,
+            quote_asset=asset.quote_asset,
+            exchange_symbol=asset.exchange_symbol,
+            sector=asset.sector,
+            is_active=asset.is_active,
+        ),
+        "candles_backfilled": candles_backfilled,
+    }
+
+
+@router.delete("/assets/{asset_id}")
+def remove_asset_from_watchlist(
+    asset_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    asset = db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Aset tidak ditemukan.")
+    asset.is_active = False
+    db.commit()
+    return {"status": "removed", "id": asset_id, "symbol": asset.symbol}
 
 
 @router.get("/ticker", response_model=LiveTickerOut)

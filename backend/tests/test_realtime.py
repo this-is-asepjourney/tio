@@ -130,5 +130,40 @@ def test_multi_timeframe_candles_and_ticker_endpoints(monkeypatch) -> None:
         ask_body = r_ask.json()
         assert "answer" in ask_body and len(ask_body["answer"]) > 10
         assert "caution_note" in ask_body
+
+        # Market catalog (offline fallback) + dynamic add/remove asset + micro-price precision
+        r_cat = client.get("/api/markets/catalog?live=false&q=shib")
+        assert r_cat.status_code == 200
+        cat_items = r_cat.json()["items"]
+        assert any(it["symbol"] == "SHIB/IDR" and it["sector"] == "Meme" for it in cat_items)
+
+        r_add = client.post(
+            "/api/assets",
+            json={"exchange": "indodax", "symbol": "SHIB/IDR", "backfill": False},
+        )
+        assert r_add.status_code == 200
+        shib_asset = r_add.json()["asset"]
+        assert shib_asset["symbol"] == "SHIB/IDR"
+        assert shib_asset["sector"] == "Meme"
+
+        with TestingSession() as db:
+            shib_df = make_synthetic_candles_df(
+                240, mode="trend_up", start_price=55_000.0, end_time=now_end
+            )
+            for col in ("open", "high", "low", "close"):
+                shib_df[col] = shib_df[col] * 0.000001
+            upsert_candles(db, df_to_dtos(shib_df, exchange="indodax", symbol="SHIB/IDR"))
+
+        r_shib_adv = client.get(
+            "/api/analysis/realtime?exchange=indodax&symbol=SHIB/IDR&timeframe=15m&live=false"
+        )
+        assert r_shib_adv.status_code == 200
+        shib_plan = r_shib_adv.json()["trade_plan"]
+        assert 0.0 < shib_plan["invalidation_price"] < shib_plan["entry_price"] < shib_plan["target_price_1"]
+
+        r_del = client.delete(f"/api/assets/{shib_asset['id']}")
+        assert r_del.status_code == 200
+        active_syms = [a["symbol"] for a in client.get("/api/assets").json()]
+        assert "SHIB/IDR" not in active_syms
     finally:
         get_settings.cache_clear()

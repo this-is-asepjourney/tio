@@ -1,19 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  BookOpen,
   PlayCircle,
   RefreshCw,
   Sparkles,
   TrendingUp,
 } from "lucide-react";
+import { AssetSelectorBar } from "@/components/AssetSelectorBar";
 import { CandlestickChart } from "@/components/CandlestickChart";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { RealtimeAdvisorPanel } from "@/components/RealtimeAdvisorPanel";
 import { useMarketStream } from "@/hooks/useMarketStream";
 import {
+  TIMEFRAME_OPTIONS,
   apiFetch,
   formatNumber,
   type Asset,
@@ -31,7 +35,12 @@ import {
   interpretWyckoff,
 } from "@/lib/interpretations";
 
-export default function OverviewPage() {
+function OverviewInner() {
+  const searchParams = useSearchParams();
+  const paramExchange = searchParams.get("exchange");
+  const paramSymbol = searchParams.get("symbol");
+  const paramTimeframe = searchParams.get("timeframe");
+
   const [assets, setAssets] = useState<Asset[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [timeframe, setTimeframe] = useState("15m");
@@ -45,6 +54,7 @@ export default function OverviewPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [collecting, setCollecting] = useState(false);
+  const appliedUrlRef = useRef(false);
 
   const loadBase = useCallback(async (silent = false) => {
     try {
@@ -68,6 +78,26 @@ export default function OverviewPage() {
   useEffect(() => {
     void loadBase(false);
   }, [loadBase]);
+
+  // Apply deep-link ?exchange=...&symbol=...&timeframe=... once when assets arrive
+  useEffect(() => {
+    if (appliedUrlRef.current || assets.length === 0) return;
+    appliedUrlRef.current = true;
+    if (paramExchange && paramSymbol) {
+      const idx = assets.findIndex(
+        (a) =>
+          a.exchange.toLowerCase() === paramExchange.toLowerCase() &&
+          a.symbol.toUpperCase() === paramSymbol.toUpperCase()
+      );
+      if (idx >= 0) setSelectedIdx(idx);
+    }
+    if (
+      paramTimeframe &&
+      (TIMEFRAME_OPTIONS as readonly string[]).includes(paramTimeframe)
+    ) {
+      setTimeframe(paramTimeframe);
+    }
+  }, [assets, paramExchange, paramSymbol, paramTimeframe]);
 
   const activeAsset = assets[selectedIdx];
 
@@ -191,8 +221,8 @@ export default function OverviewPage() {
     <div className="space-y-6">
       {error && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
-          {error} — Pastikan backend FastAPI berjalan di port 8010 dan klik{" "}
-          <strong>Muat Data Demo</strong> atau jalankan `tio demo-seed`.
+          {error} — Pastikan backend FastAPI berjalan dan klik <strong>Muat Data Demo</strong>{" "}
+          atau jalankan `tio demo-seed`.
         </div>
       )}
 
@@ -220,7 +250,7 @@ export default function OverviewPage() {
                   PnL Harian <InfoTooltip termKey="daily_loss_limit" />
                 </div>
                 <div
-                  className={`text-lg font-semibold ${
+                  className={`text-lg font-semibold tabular-nums ${
                     portfolio.daily_pnl_pct >= 0 ? "text-emerald-400" : "text-rose-400"
                   }`}
                 >
@@ -233,7 +263,7 @@ export default function OverviewPage() {
                   Drawdown (Batas 10%) <InfoTooltip termKey="drawdown" />
                 </div>
                 <div
-                  className={`text-lg font-semibold ${
+                  className={`text-lg font-semibold tabular-nums ${
                     portfolio.drawdown_pct >= 10 ? "text-rose-400" : "text-slate-100"
                   }`}
                 >
@@ -242,7 +272,7 @@ export default function OverviewPage() {
               </div>
               <div>
                 <div className="text-xs text-slate-400">Posisi Terbuka (Maks 5)</div>
-                <div className="text-lg font-semibold text-slate-100">
+                <div className="text-lg font-semibold text-slate-100 tabular-nums">
                   {portfolio.open_positions_count} / 5 ({portfolio.open_exposure_pct.toFixed(1)}%)
                 </div>
               </div>
@@ -250,16 +280,23 @@ export default function OverviewPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 href="/demo"
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition"
               >
                 <PlayCircle className="h-3.5 w-3.5" />
                 Buka Demo Trading
+              </Link>
+              <Link
+                href="/journal"
+                className="flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/25 transition"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Jurnal Real
               </Link>
               <button
                 type="button"
                 onClick={handleRunCollector}
                 disabled={collecting}
-                className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 transition"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${collecting ? "animate-spin" : ""}`} />
                 {collecting ? "Polling..." : "Poll Exchange"}
@@ -279,41 +316,48 @@ export default function OverviewPage() {
         </section>
       )}
 
-      {/* Asset Selector */}
-      <section className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
-          {assets.map((a, idx) => (
-            <button
-              key={`${a.exchange}-${a.symbol}`}
-              type="button"
-              onClick={() => setSelectedIdx(idx)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                idx === selectedIdx
-                  ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300"
-                  : "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
-              }`}
-            >
-              <span className="uppercase text-[10px] text-slate-400 mr-1.5">{a.exchange}</span>
-              {a.symbol}
-            </button>
-          ))}
-        </div>
-        {candlesData && regimeMeta && (
-          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
-            <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
-            <span className="text-slate-400">Cuaca Pasar:</span>
-            <span className="font-semibold text-white">
-              {candlesData.regime} ({regimeMeta.label})
-            </span>
-            <InfoTooltip termKey="regime" align="right" />
-          </div>
-        )}
-      </section>
+      {/* Asset Selector + 425+ Market Discovery */}
+      <AssetSelectorBar
+        assets={assets}
+        selectedAsset={activeAsset}
+        onSelectAsset={(asset) => {
+          const idx = assets.findIndex(
+            (x) => x.exchange === asset.exchange && x.symbol === asset.symbol
+          );
+          if (idx >= 0) setSelectedIdx(idx);
+        }}
+        onAssetsUpdated={async (preferred) => {
+          const fresh = await apiFetch<Asset[]>("/api/assets");
+          setAssets(fresh);
+          if (preferred) {
+            const idx = fresh.findIndex(
+              (x) => x.exchange === preferred.exchange && x.symbol === preferred.symbol
+            );
+            if (idx >= 0) setSelectedIdx(idx);
+          } else if (selectedIdx >= fresh.length) {
+            setSelectedIdx(0);
+          }
+        }}
+        rightSlot={
+          candlesData &&
+          regimeMeta && (
+            <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1 text-xs">
+              <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
+              <span className="text-slate-400">Cuaca Pasar:</span>
+              <span className="font-semibold text-white">
+                {candlesData.regime} ({regimeMeta.label})
+              </span>
+              <InfoTooltip termKey="regime" align="right" />
+            </div>
+          )
+        }
+      />
 
       {/* Chart + Quantitative Metrics with Plain Explanations */}
       {loading ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-          Memuat data pasar Agent Tio...
+        <div className="space-y-4">
+          <div className="h-[460px] animate-pulse rounded-xl border border-slate-800 bg-slate-900/60" />
+          <div className="h-48 animate-pulse rounded-xl border border-slate-800 bg-slate-900/50" />
         </div>
       ) : candlesData && activeAsset ? (
         <>
@@ -350,14 +394,16 @@ export default function OverviewPage() {
               >
                 {formatPrice(Number(snap.close), activeAsset.symbol, { compact: true })}
               </div>
-              <div className="mt-1 text-[10px] text-slate-400">Harga tutup candle 15m terakhir</div>
+              <div className="mt-1 text-[10px] text-slate-400">
+                Harga tutup candle {timeframe} terakhir
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
               <div className="text-[11px] text-slate-400">
                 ADX (14) <InfoTooltip termKey="adx" />
               </div>
-              <div className="mt-1 text-sm font-semibold text-white">
+              <div className="mt-1 text-sm font-semibold text-white tabular-nums">
                 {formatNumber(adxVal, 1)}
               </div>
               <div className="mt-1 text-[10px] text-sky-300">{adxMeta.label}</div>
@@ -367,7 +413,7 @@ export default function OverviewPage() {
               <div className="text-[11px] text-slate-400">
                 RSI (14) <InfoTooltip termKey="rsi" />
               </div>
-              <div className="mt-1 text-sm font-semibold text-white">
+              <div className="mt-1 text-sm font-semibold text-white tabular-nums">
                 {formatNumber(rsiVal, 1)}
               </div>
               <div className="mt-1 text-[10px] text-emerald-300">{rsiMeta.label}</div>
@@ -377,7 +423,7 @@ export default function OverviewPage() {
               <div className="text-[11px] text-slate-400">
                 Volume Z-Score <InfoTooltip termKey="volume_zscore" />
               </div>
-              <div className="mt-1 text-sm font-semibold text-white">
+              <div className="mt-1 text-sm font-semibold text-white tabular-nums">
                 {formatNumber(vzVal, 2)}
               </div>
               <div className="mt-1 text-[10px] text-slate-300">{vzMeta.label}</div>
@@ -393,7 +439,9 @@ export default function OverviewPage() {
               >
                 {formatPrice(Number(snap.atr_14), activeAsset.symbol, { compact: true })}
               </div>
-              <div className="mt-1 text-[10px] text-slate-400">Rata-rata ayunan per 15m</div>
+              <div className="mt-1 text-[10px] text-slate-400">
+                Rata-rata ayunan per {timeframe}
+              </div>
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
@@ -427,9 +475,14 @@ export default function OverviewPage() {
 
       {/* Latest Signals */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-          Sinyal Keputusan Terbaru (Closed Candle 15m)
-        </h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
+            Sinyal Keputusan Terbaru (Closed Candle 15m)
+          </h2>
+          <Link href="/signals" className="text-xs text-sky-400 hover:text-sky-300">
+            Lihat Semua Sinyal →
+          </Link>
+        </div>
         {signals.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-400">
             Belum ada sinyal aktif. Sinyal hanya dibuat dari candle yang sudah close & data sehat.
@@ -500,13 +553,26 @@ export default function OverviewPage() {
                       : "-"}{" "}
                     • R:R {s.risk_advice.risk_reward_ratio ?? "-"}
                   </span>
-                  <Link
-                    href={`/demo?signalId=${s.id}`}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
-                  >
-                    <PlayCircle className="h-3 w-3" />
-                    Praktik di Demo
-                  </Link>
+                  <div className="flex items-center gap-1.5">
+                    <Link
+                      href={`/demo?signalId=${s.id}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+                    >
+                      <PlayCircle className="h-3 w-3" />
+                      Praktik di Demo
+                    </Link>
+                    <Link
+                      href={`/journal?signalId=${s.id}&exchange=${encodeURIComponent(
+                        s.exchange
+                      )}&symbol=${encodeURIComponent(s.symbol)}&entry=${s.entry_price}&sl=${
+                        s.invalidation_price
+                      }&tp=${s.target_price}&qty=${s.risk_advice.suggested_quantity ?? ""}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/25"
+                    >
+                      <BookOpen className="h-3 w-3" />
+                      Catat Real
+                    </Link>
+                  </div>
                 </div>
               </div>
             ))}
@@ -514,5 +580,20 @@ export default function OverviewPage() {
         )}
       </section>
     </div>
+  );
+}
+
+export default function OverviewPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-4">
+          <div className="h-24 animate-pulse rounded-xl border border-slate-800 bg-slate-900/60" />
+          <div className="h-[460px] animate-pulse rounded-xl border border-slate-800 bg-slate-900/60" />
+        </div>
+      }
+    >
+      <OverviewInner />
+    </Suspense>
   );
 }

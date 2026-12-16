@@ -15,6 +15,7 @@ import {
   Sparkles,
   TrendingUp,
 } from "lucide-react";
+import { AssetSelectorBar } from "@/components/AssetSelectorBar";
 import { CandlestickChart } from "@/components/CandlestickChart";
 import { DemoAiAssistantPanel } from "@/components/DemoAiAssistantPanel";
 import {
@@ -1043,33 +1044,39 @@ function DemoTradingInner() {
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Asset Selector + Chart + Quick Converter + AI Assistant + Open Positions */}
         <div className="lg:col-span-7 xl:col-span-8 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {assets.map((a, idx) => (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => setSelectedIdx(idx)}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                    idx === selectedIdx
-                      ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300"
-                      : "border-slate-800 bg-slate-900 text-slate-300"
-                  }`}
-                >
-                  <span className="text-[10px] uppercase text-slate-400 mr-1">{a.exchange}</span>
-                  {a.symbol}
-                </button>
-              ))}
-            </div>
-            {regimeInfo && candlesData && (
-              <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1 text-xs">
-                <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
-                <span className="text-slate-400">Regime:</span>
-                <span className="font-semibold text-white">{regimeInfo.label}</span>
-                <InfoTooltip termKey="regime" align="right" />
-              </div>
-            )}
-          </div>
+          <AssetSelectorBar
+            assets={assets}
+            selectedAsset={activeAsset}
+            onSelectAsset={(asset) => {
+              const idx = assets.findIndex(
+                (x) => x.exchange === asset.exchange && x.symbol === asset.symbol
+              );
+              if (idx >= 0) setSelectedIdx(idx);
+            }}
+            onAssetsUpdated={async (preferred) => {
+              const fresh = await apiFetch<Asset[]>("/api/assets");
+              setAssets(fresh);
+              if (preferred) {
+                const idx = fresh.findIndex(
+                  (x) => x.exchange === preferred.exchange && x.symbol === preferred.symbol
+                );
+                if (idx >= 0) setSelectedIdx(idx);
+              } else if (selectedIdx >= fresh.length) {
+                setSelectedIdx(0);
+              }
+            }}
+            rightSlot={
+              regimeInfo &&
+              candlesData && (
+                <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1 text-xs">
+                  <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
+                  <span className="text-slate-400">Regime:</span>
+                  <span className="font-semibold text-white">{regimeInfo.label}</span>
+                  <InfoTooltip termKey="regime" align="right" />
+                </div>
+              )
+            }
+          />
 
           {candlesData && activeAsset ? (
             <CandlestickChart

@@ -11,10 +11,12 @@ from tio.api.schemas import BacktestRequest, SignalOut, SignalOutcomeOut, Strate
 from tio.backtest.engine import BacktestEngine
 from tio.backtest.evaluator import SignalEvaluator
 from tio.backtest.walkforward import run_walk_forward
+from tio.collector.base import SUPPORTED_TIMEFRAMES
+from tio.collector.live import LiveMarketService
 from tio.config import load_app_config
 from tio.db.models import Signal, Strategy
 from tio.db.session import get_db
-from tio.strategies.engine import StrategyEngine, load_closed_candles_df
+from tio.strategies.engine import StrategyEngine
 
 router = APIRouter(prefix="/api", tags=["signals"])
 
@@ -128,27 +130,35 @@ def list_strategies(db: Session = Depends(get_db)) -> list[StrategyOut]:
 
 @router.post("/backtest/run")
 def run_backtest(req: BacktestRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    if req.timeframe not in SUPPORTED_TIMEFRAMES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Timeframe tidak didukung: {req.timeframe}. Pilihan: {', '.join(SUPPORTED_TIMEFRAMES)}.",
+        )
     cfg = load_app_config()
-    raw_df = load_closed_candles_df(
+    live_svc = LiveMarketService()
+    raw_df = live_svc.load_candles_for_timeframe(
         db,
         exchange=req.exchange,
         symbol=req.symbol,
         timeframe=req.timeframe,
         limit=1000,
+        include_forming=False,
     )
     if len(raw_df) < 40:
         raise HTTPException(
             status_code=400,
-            detail=f"Data candle belum cukup untuk backtest {req.exchange} {req.symbol} ({len(raw_df)} bar).",
+            detail=f"Data candle belum cukup untuk backtest {req.exchange} {req.symbol} ({req.timeframe}: {len(raw_df)} bar).",
         )
 
     btc_symbol = "BTC/IDR" if req.symbol.endswith("/IDR") else "BTC/USDT"
-    btc_df = load_closed_candles_df(
+    btc_df = live_svc.load_candles_for_timeframe(
         db,
         exchange=req.exchange,
         symbol=btc_symbol,
         timeframe=req.timeframe,
         limit=1000,
+        include_forming=False,
     )
 
     engine = BacktestEngine(config=cfg)

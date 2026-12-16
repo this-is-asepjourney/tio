@@ -28,11 +28,39 @@ _BASE_PRICES: dict[str, float] = {
     "BTC/IDR": 1_500_000_000.0,
     "ETH/IDR": 52_000_000.0,
     "SOL/IDR": 3_200_000.0,
+    "BNB/IDR": 8_050_000.0,
+    "AVAX/IDR": 103_100.0,
+    "XRP/IDR": 13_785.0,
+    "ADA/IDR": 6_500.0,
+    "SUI/IDR": 9_913.0,
+    "TON/IDR": 52_000.0,
+    "ARB/IDR": 1_833.0,
+    "OP/IDR": 12_500.0,
+    "POL/IDR": 4_200.0,
+    "LINK/IDR": 240_000.0,
+    "AAVE/IDR": 3_100_000.0,
+    "SHIB/IDR": 0.0584,
+    "DOGE/IDR": 827.0,
+    "PEPE/IDR": 0.0654,
+    "RENDER/IDR": 68_000.0,
     "USDT/IDR": 16_200.0,
     "BTC/USDT": 93_000.0,
     "ETH/USDT": 3_200.0,
     "SOL/USDT": 195.0,
+    "BNB/USDT": 590.0,
+    "AVAX/USDT": 22.5,
+    "XRP/USDT": 2.1,
+    "SHIB/USDT": 0.000014,
+    "DOGE/USDT": 0.18,
 }
+
+
+def _round_candle_px(val: float) -> float:
+    if val < 1.0:
+        return round(val, 8)
+    if val < 1_000.0:
+        return round(val, 4)
+    return round(val, 2)
 
 _UNSET = object()
 
@@ -179,10 +207,10 @@ class DemoSimulatorService:
                     if i == bars - 1:
                         drift = 0.012 if idx_asset % 2 == 0 else -0.002
                     o = price
-                    c = max(1.0, o * (1.0 + drift))
+                    c = max(1e-8, o * (1.0 + drift))
                     spread = abs(c - o) + o * 0.0022
                     h = max(o, c) + spread * 0.6
-                    low_p = min(o, c) - spread * 0.5
+                    low_p = max(1e-8, min(o, c) - spread * 0.5)
                     vol = (
                         12.0
                         + (idx_asset + 1) * 2.0
@@ -194,10 +222,10 @@ class DemoSimulatorService:
                             symbol=asset.symbol,
                             timeframe=self.config.timeframe,
                             open_time=open_time,
-                            open=round(o, 4),
-                            high=round(h, 4),
-                            low=round(low_p, 4),
-                            close=round(c, 4),
+                            open=_round_candle_px(o),
+                            high=_round_candle_px(h),
+                            low=_round_candle_px(low_p),
+                            close=_round_candle_px(c),
                             volume=round(vol, 4),
                             is_closed=True,
                         )
@@ -877,10 +905,10 @@ class DemoSimulatorService:
                 if scenario == "volatile" and random.random() < 0.35:
                     pct_move *= 1.8
                 o = cur_close
-                c = max(1.0, o * (1.0 + pct_move))
+                c = max(1e-8, o * (1.0 + pct_move))
                 wick = max(abs(c - o), o * (vol_sigma * 0.8))
                 h = max(o, c) + wick * random.uniform(0.35, 0.95)
-                low_p = max(1.0, min(o, c) - wick * random.uniform(0.35, 0.95))
+                low_p = max(1e-8, min(o, c) - wick * random.uniform(0.35, 0.95))
                 vol = max(
                     5.0,
                     latest_candle.volume * random.uniform(0.8, 1.5)
@@ -891,10 +919,10 @@ class DemoSimulatorService:
                     symbol=asset.symbol,
                     timeframe=self.config.timeframe,
                     open_time=cur_time,
-                    open=round(o, 4),
-                    high=round(h, 4),
-                    low=round(low_p, 4),
-                    close=round(c, 4),
+                    open=_round_candle_px(o),
+                    high=_round_candle_px(h),
+                    low=_round_candle_px(low_p),
+                    close=_round_candle_px(c),
                     volume=round(vol, 4),
                     is_closed=True,
                 )

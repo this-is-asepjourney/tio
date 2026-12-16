@@ -25,6 +25,14 @@ _llm_cache: dict[tuple[str, str, str, str, float], tuple[float, RealtimeLLMExpla
 LLM_EXPLANATION_TTL_SECONDS = 90.0
 
 
+def _round_px(val: float) -> float:
+    if abs(val) < 1.0:
+        return round(val, 8)
+    if abs(val) < 100.0:
+        return round(val, 6)
+    return round(val, 4)
+
+
 class RealtimeAdvisorService:
     """Computes realtime multi-layer quantitative trade plans + optional Gemini AI explanations."""
 
@@ -265,19 +273,24 @@ class RealtimeAdvisorService:
             entry_px = matched_candidate.entry_price
             inv_px = matched_candidate.invalidation_price
             tp1_px = matched_candidate.target_price
-            tp2_px = round(entry_px + (tp1_px - entry_px) * 1.5, 6)
+            tp2_px = _round_px(entry_px + (tp1_px - entry_px) * 1.5)
             strat_label = matched_candidate.strategy_slug
         else:
             # Reference plan anchored to current market + support/ATR so user still sees safe levels
-            entry_px = round(current_price, 6)
-            inv_px = round(
-                max(1.0, min(entry_px - self.config.risk.atr_stop_multiplier * atr, support_20 - 0.5 * atr)),
-                6,
+            entry_px = _round_px(current_price)
+            inv_px = _round_px(
+                max(
+                    1e-8,
+                    min(
+                        entry_px - self.config.risk.atr_stop_multiplier * atr,
+                        support_20 - 0.5 * atr,
+                    ),
+                )
             )
             if inv_px >= entry_px:
-                inv_px = round(entry_px * 0.975, 6)
-            tp1_px = round(entry_px + self.config.risk.atr_target_multiplier * atr, 6)
-            tp2_px = round(entry_px + (self.config.risk.atr_target_multiplier + 1.5) * atr, 6)
+                inv_px = _round_px(entry_px * 0.975)
+            tp1_px = _round_px(entry_px + self.config.risk.atr_target_multiplier * atr)
+            tp2_px = _round_px(entry_px + (self.config.risk.atr_target_multiplier + 1.5) * atr)
             strat_label = (
                 "sideways_rsi_bb" if regime_info.regime == "SIDEWAYS" else "trend_donchian_ma"
             )
@@ -391,35 +404,33 @@ class RealtimeAdvisorService:
         max_loss_quote = round(advice.risk_amount_quote + est_fee_tax * 2, 4)
         target_1_pct = round(((tp1_px - entry_px) / entry_px) * 100.0, 2) if entry_px > 0 else 0.0
         one_side_cost = fee_rate + tax_rate
-        break_even_price = round(
-            entry_px * (1.0 + one_side_cost) / max(1.0 - one_side_cost, 0.01),
-            6,
+        break_even_price = _round_px(
+            entry_px * (1.0 + one_side_cost) / max(1.0 - one_side_cost, 0.01)
         )
         round_trip_cost_pct = (
             round(((break_even_price - entry_px) / entry_px) * 100.0, 2)
             if entry_px > 0
             else 0.0
         )
-        trigger_price_bullish = round(
-            max(resistance_20, ma200_price or 0.0) if current_price < (ma200_price or 0.0) else entry_px,
-            6,
+        trigger_price_bullish = _round_px(
+            max(resistance_20, ma200_price or 0.0) if current_price < (ma200_price or 0.0) else entry_px
         )
 
         trade_plan = {
             "action_label": action_label,
             "strategy_recommended": strat_label,
             "is_closed_candle_confirmed": matched_candidate is not None,
-            "current_price": round(current_price, 6),
-            "closed_candle_price": round(closed_price, 6),
-            "entry_price": round(entry_px, 6),
-            "entry_zone_low": round(entry_px - 0.35 * atr, 6),
-            "entry_zone_high": round(entry_px + 0.25 * atr, 6),
-            "invalidation_price": round(inv_px, 6),
-            "target_price_1": round(tp1_px, 6),
-            "target_price_2": round(tp2_px, 6),
-            "support_level": round(support_20, 6),
-            "resistance_level": round(resistance_20, 6),
-            "ma200_price": round(ma200_price, 6) if ma200_price else None,
+            "current_price": _round_px(current_price),
+            "closed_candle_price": _round_px(closed_price),
+            "entry_price": _round_px(entry_px),
+            "entry_zone_low": _round_px(max(1e-8, entry_px - 0.35 * atr)),
+            "entry_zone_high": _round_px(entry_px + 0.25 * atr),
+            "invalidation_price": _round_px(inv_px),
+            "target_price_1": _round_px(tp1_px),
+            "target_price_2": _round_px(tp2_px),
+            "support_level": _round_px(support_20),
+            "resistance_level": _round_px(resistance_20),
+            "ma200_price": _round_px(ma200_price) if ma200_price else None,
             "distance_to_ma200_pct": distance_to_ma200_pct,
             "ma200_locked": ma200_locked,
             "break_even_price": break_even_price,
@@ -495,7 +506,11 @@ class RealtimeAdvisorService:
             ],
         }
 
-        price_bucket = round(current_price, -4 if current_price > 100_000 else 1)
+        price_bucket = (
+            round(current_price, 6)
+            if current_price < 1.0
+            else round(current_price, -4 if current_price > 100_000 else 1)
+        )
         cache_key = (exchange, symbol, timeframe, verdict, float(price_bucket))
         now_mono = time.monotonic()
 

@@ -4,12 +4,40 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tio.api.routes import demo, journal, market, signals
-from tio.config import get_settings
+from tio.config import get_settings, load_app_config
+from tio.db.models import Asset
 from tio.db.session import SessionLocal, init_db
 from tio.scheduler.jobs import TioScheduler
 from tio.strategies.engine import StrategyEngine
+
+
+def _ensure_missing_default_assets(db: Session) -> None:
+    """Adds newly configured watchlist pairs if not yet present in DB (preserves soft-deletes)."""
+    cfg = load_app_config()
+    for item in cfg.watchlist:
+        exists = db.scalar(
+            select(Asset).where(
+                Asset.exchange == item.exchange,
+                Asset.symbol == item.symbol,
+            )
+        )
+        if exists is None:
+            db.add(
+                Asset(
+                    exchange=item.exchange,
+                    symbol=item.symbol,
+                    base_asset=item.base_asset,
+                    quote_asset=item.quote_asset,
+                    exchange_symbol=item.exchange_symbol,
+                    sector=item.sector,
+                    is_active=True,
+                )
+            )
+    db.commit()
 
 
 @asynccontextmanager
@@ -17,6 +45,7 @@ async def lifespan(app: FastAPI):
     init_db()
     with SessionLocal() as db:
         StrategyEngine().sync_cards(db)
+        _ensure_missing_default_assets(db)
 
     scheduler: TioScheduler | None = None
     if get_settings().enable_scheduler:

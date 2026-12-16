@@ -62,7 +62,9 @@ def _fmt_price(val: Any, symbol: str = "", *, compact: bool = True) -> str:
             return f"{sign}Rp {_id_grouped(abs_val, 0)}"
         if abs_val >= 1:
             return f"{sign}Rp {_id_grouped(abs_val, 2)}"
-        return f"{sign}Rp {_id_grouped(abs_val, 4)}"
+        if abs_val >= 0.01:
+            return f"{sign}Rp {_id_grouped(abs_val, 4)}"
+        return f"{sign}Rp {_id_grouped(abs_val, 6)}"
 
     if compact:
         if abs_val >= 1e9:
@@ -75,8 +77,10 @@ def _fmt_price(val: Any, symbol: str = "", *, compact: bool = True) -> str:
             body = f"{abs_val:,.2f}"
         elif abs_val >= 1:
             body = f"{abs_val:,.4f}".rstrip("0").rstrip(".")
-        elif abs_val > 0:
+        elif abs_val >= 0.01:
             body = f"{abs_val:,.6f}".rstrip("0").rstrip(".")
+        elif abs_val > 0:
+            body = f"{abs_val:,.8f}".rstrip("0").rstrip(".")
         else:
             body = "0.00"
     else:
@@ -84,8 +88,10 @@ def _fmt_price(val: Any, symbol: str = "", *, compact: bool = True) -> str:
             body = f"{abs_val:,.2f}"
         elif abs_val >= 1:
             body = f"{abs_val:,.4f}".rstrip("0").rstrip(".")
-        else:
+        elif abs_val >= 0.01:
             body = f"{abs_val:,.6f}".rstrip("0").rstrip(".")
+        else:
+            body = f"{abs_val:,.8f}".rstrip("0").rstrip(".")
 
     if quote == "USD":
         return f"{sign}${body}"

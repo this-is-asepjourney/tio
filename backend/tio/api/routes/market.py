@@ -336,6 +336,45 @@ def remove_asset_from_watchlist(
     return {"status": "removed", "id": asset_id, "symbol": asset.symbol}
 
 
+@router.post("/assets/sync-defaults")
+def sync_default_watchlist(db: Session = Depends(get_db)) -> dict[str, Any]:
+    cfg = load_app_config()
+    synced_count = 0
+    for item in cfg.watchlist:
+        existing = db.scalar(
+            select(Asset).where(
+                Asset.exchange == item.exchange,
+                Asset.symbol == item.symbol,
+            )
+        )
+        if existing is None:
+            db.add(
+                Asset(
+                    exchange=item.exchange,
+                    symbol=item.symbol,
+                    base_asset=item.base_asset,
+                    quote_asset=item.quote_asset,
+                    exchange_symbol=item.exchange_symbol,
+                    sector=item.sector,
+                    is_active=True,
+                )
+            )
+            synced_count += 1
+        elif not existing.is_active:
+            existing.is_active = True
+            existing.exchange_symbol = item.exchange_symbol
+            existing.sector = item.sector
+            synced_count += 1
+    db.commit()
+    total_active = len(
+        db.scalars(select(Asset).where(Asset.is_active.is_(True))).all()
+    )
+    return {
+        "synced_count": synced_count,
+        "total_active": total_active,
+    }
+
+
 @router.get("/ticker", response_model=LiveTickerOut)
 def get_ticker(
     exchange: str = Query(default="indodax"),

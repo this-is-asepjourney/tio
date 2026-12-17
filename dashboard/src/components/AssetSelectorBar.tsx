@@ -130,6 +130,28 @@ export function AssetSelectorBar({
     }
   };
 
+  const handleSyncDefaults = async () => {
+    try {
+      setBusyKey("sync-defaults");
+      setCatalogNotice(null);
+      const res = await apiFetch<{ synced_count: number; total_active: number }>(
+        "/api/assets/sync-defaults",
+        { method: "POST" }
+      );
+      setCatalogNotice(
+        `Sync selesai: ${res.synced_count} koin default ditambahkan/diaktifkan (${res.total_active} koin aktif di watchlist).`
+      );
+      await onAssetsUpdated();
+      if (showCatalog) {
+        await fetchCatalog();
+      }
+    } catch (e) {
+      setCatalogNotice(e instanceof Error ? e.message : "Gagal sinkronisasi 27 koin default.");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleRemoveAsset = async (asset: Asset, e: React.MouseEvent) => {
     e.stopPropagation();
     if (assets.length <= 1) return;
@@ -207,7 +229,7 @@ export function AssetSelectorBar({
             }`}
           >
             <Plus className="h-3.5 w-3.5" />
-            Tambah Koin (425+ Market)
+            Tambah Koin (980+ Market)
           </button>
         </div>
 
@@ -271,20 +293,30 @@ export function AssetSelectorBar({
             <div>
               <div className="flex items-center gap-1.5 font-semibold text-white">
                 <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-                Katalog Market Publik Live (Indodax 425+ Pair & Tokocrypto USDT — Tanpa API Key)
+                Katalog Market Publik Live (Indodax 425+ & Tokocrypto 560+ Pair — Tanpa API Key)
               </div>
               <div className="text-[11px] text-slate-400">
                 Cari koin apa saja (SHIB, AVAX, PEPE, BONK, ARB, OP, SUI, TON, dll) lalu klik{" "}
                 <strong>+ Tambah</strong> untuk langsung memuat chart & sinyal AI-nya.
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowCatalog(false)}
-              className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
-            >
-              Tutup
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSyncDefaults()}
+                disabled={busyKey === "sync-defaults"}
+                className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"
+              >
+                {busyKey === "sync-defaults" ? "Menyinkronkan..." : "Sync 27 Default"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCatalog(false)}
+                className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
 
           <form

@@ -47,6 +47,7 @@ function OverviewInner() {
   const [isLiveEnabled, setIsLiveEnabled] = useState(true);
   const [refreshIntervalSec, setRefreshIntervalSec] = useState(5);
   const [candlesData, setCandlesData] = useState<CandlesResponse | null>(null);
+  const [loadingChart, setLoadingChart] = useState(false);
   const [realtimeAnalysis, setRealtimeAnalysis] = useState<RealtimeAnalysisResponse | null>(null);
   const [loadingLlm, setLoadingLlm] = useState(false);
   const [signals, setSignals] = useState<Signal[]>([]);
@@ -55,6 +56,7 @@ function OverviewInner() {
   const [loading, setLoading] = useState(true);
   const [collecting, setCollecting] = useState(false);
   const appliedUrlRef = useRef(false);
+  const prevSelectionKeyRef = useRef("");
 
   const loadBase = useCallback(async (silent = false) => {
     try {
@@ -101,19 +103,25 @@ function OverviewInner() {
 
   const activeAsset = assets[selectedIdx];
 
-  const loadCandles = useCallback(async () => {
-    if (!activeAsset) return;
-    try {
-      const res = await apiFetch<CandlesResponse>(
-        `/api/candles?exchange=${encodeURIComponent(activeAsset.exchange)}&symbol=${encodeURIComponent(
-          activeAsset.symbol
-        )}&timeframe=${encodeURIComponent(timeframe)}&limit=200&live=${isLiveEnabled}`
-      );
-      setCandlesData(res);
-    } catch {
-      setCandlesData(null);
-    }
-  }, [activeAsset, timeframe, isLiveEnabled]);
+  const loadCandles = useCallback(
+    async (showLoader = false) => {
+      if (!activeAsset) return;
+      try {
+        if (showLoader) setLoadingChart(true);
+        const res = await apiFetch<CandlesResponse>(
+          `/api/candles?exchange=${encodeURIComponent(activeAsset.exchange)}&symbol=${encodeURIComponent(
+            activeAsset.symbol
+          )}&timeframe=${encodeURIComponent(timeframe)}&limit=200&live=${isLiveEnabled}`
+        );
+        setCandlesData(res);
+      } catch {
+        setCandlesData(null);
+      } finally {
+        if (showLoader) setLoadingChart(false);
+      }
+    },
+    [activeAsset, timeframe, isLiveEnabled]
+  );
 
   const loadAnalysis = useCallback(
     async (includeLlm: boolean, forceLlm = false) => {
@@ -138,9 +146,13 @@ function OverviewInner() {
   );
 
   useEffect(() => {
-    void loadCandles();
+    if (!activeAsset) return;
+    const key = `${activeAsset.exchange}:${activeAsset.symbol}:${timeframe}`;
+    const selectionChanged = prevSelectionKeyRef.current !== key;
+    prevSelectionKeyRef.current = key;
+    void loadCandles(selectionChanged);
     void loadAnalysis(true, false);
-  }, [loadCandles, loadAnalysis]);
+  }, [activeAsset, timeframe, loadCandles, loadAnalysis]);
 
   const { liveTick, streamStatus } = useMarketStream({
     exchange: activeAsset?.exchange,
@@ -149,11 +161,30 @@ function OverviewInner() {
     intervalSec: refreshIntervalSec,
     enabled: isLiveEnabled && Boolean(activeAsset),
     onPeriodicRefresh: () => {
-      void loadCandles();
+      void loadCandles(false);
       void loadAnalysis(false, false);
       void loadBase(true);
     },
   });
+
+  const handleLoadLiveForSelected = async () => {
+    if (!activeAsset) return;
+    try {
+      setLoadingChart(true);
+      setError(null);
+      const res = await apiFetch<CandlesResponse>(
+        `/api/candles?exchange=${encodeURIComponent(activeAsset.exchange)}&symbol=${encodeURIComponent(
+          activeAsset.symbol
+        )}&timeframe=${encodeURIComponent(timeframe)}&limit=200&live=true`
+      );
+      setCandlesData(res);
+      await loadAnalysis(true, false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat chart live dari exchange.");
+    } finally {
+      setLoadingChart(false);
+    }
+  };
 
   const handleRunCollector = async () => {
     try {
@@ -354,13 +385,32 @@ function OverviewInner() {
       />
 
       {/* Chart + Quantitative Metrics with Plain Explanations */}
-      {loading ? (
+      {loading ||
+      (loadingChart &&
+        activeAsset &&
+        (!candlesData ||
+          candlesData.symbol !== activeAsset.symbol ||
+          candlesData.exchange !== activeAsset.exchange)) ? (
         <div className="space-y-4">
-          <div className="h-[460px] animate-pulse rounded-xl border border-slate-800 bg-slate-900/60" />
+          <div className="flex h-[460px] flex-col items-center justify-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-center">
+            <RefreshCw className="h-6 w-6 animate-spin text-emerald-400" />
+            <div className="text-sm font-medium text-slate-200">
+              Memuat grafik live {activeAsset?.symbol ?? "market"} ({timeframe})...
+            </div>
+            <div className="text-xs text-slate-400">
+              Mengambil data candlestick terbaru dari exchange publik
+            </div>
+          </div>
           <div className="h-48 animate-pulse rounded-xl border border-slate-800 bg-slate-900/50" />
         </div>
       ) : candlesData && activeAsset ? (
         <>
+          {loadingChart && (
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              Memuat grafik live {activeAsset.symbol} ({timeframe})...
+            </div>
+          )}
           <CandlestickChart
             candles={candlesData.candles}
             signals={signals}
@@ -458,18 +508,34 @@ function OverviewInner() {
       ) : (
         <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center space-y-3">
           <div className="text-sm text-slate-300">
-            Belum ada candle closed untuk pair terpilih. Muat data demo agar Anda bisa langsung
-            mencoba grafik, indikator, sinyal, dan simulasi trading!
+            Belum ada candle untuk{" "}
+            <strong className="text-white">
+              {activeAsset ? `${activeAsset.symbol} (${activeAsset.exchange.toUpperCase()})` : "pair terpilih"}
+            </strong>
+            . Muat langsung dari exchange publik atau isi dengan data demo.
           </div>
-          <button
-            type="button"
-            onClick={handleQuickDemoSeed}
-            disabled={collecting}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-          >
-            <Sparkles className="h-4 w-4" />
-            Muat Data Demo Sekarang
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {activeAsset && (
+              <button
+                type="button"
+                onClick={() => void handleLoadLiveForSelected()}
+                disabled={loadingChart || collecting}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-4 w-4 ${loadingChart ? "animate-spin" : ""}`} />
+                {loadingChart ? "Memuat Chart..." : "Muat Chart Live dari Exchange"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleQuickDemoSeed}
+              disabled={collecting || loadingChart}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+            >
+              <Sparkles className="h-4 w-4" />
+              Muat Data Demo Sekarang
+            </button>
+          </div>
         </div>
       )}
 

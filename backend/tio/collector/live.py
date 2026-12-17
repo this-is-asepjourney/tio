@@ -232,8 +232,9 @@ class LiveMarketService:
                 candles = []
 
             count = upsert_candles(db, candles)
-            with _lock:
-                _ohlcv_cache[key] = time.monotonic()
+            if count > 0:
+                with _lock:
+                    _ohlcv_cache[key] = time.monotonic()
             return count
         except Exception:
             return 0
